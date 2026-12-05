@@ -42,6 +42,7 @@ in
 
     # Allow services to save passwords to a consistent location
     services.gnome.gnome-keyring.enable = true;
+    security.pam.services.greetd.enableGnomeKeyring = true;
 
     environment.systemPackages = with pkgs; [
       kdePackages.qtwayland

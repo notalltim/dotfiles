@@ -102,6 +102,7 @@ in
     ./hypridle.nix
     ./hyprlock.nix
     ./hyprpolkitagent.nix
+    ./hyprqt.nix
   ];
 
   options.baseline = {
@@ -137,7 +138,7 @@ in
     # Hyprland
     (mkIf cfg.enable {
       home = {
-        # TODO(26.11): Remove this once upstream handles this
+        # TODO(27.05): Remove this once upstream handles this
         pointerCursor.hyprcursor.enable = true;
         packages =
           with pkgs;
@@ -573,11 +574,17 @@ in
             ];
           }
           {
-            workspace_rule = [
-              {
-                workspace = "special:magic";
-                on_created_empty = mkLuaInline "terminal";
-              }
+            on = [
+              (mkMultiArgFunction [
+                "workspace.created"
+                (mkLuaInline ''
+                   function(ws)
+                    if ws.is_empty and ws.addressable_name == "special:magic" then
+                      hl.exec_cmd(terminal, { workspace = "special:magic silent" })
+                    end
+                  end
+                '')
+              ])
             ];
           }
 

@@ -45,7 +45,7 @@ in
       # Add to dictionary ltex
       #HACK: Enabled to suppress warnings should be removed
       plugins.lsp.enable = true;
-      plugins.ltex-extra.enable = true;
+      # plugins.ltex-extra.enable = true;
       plugins.lsp-format.enable = true;
 
       plugins.none-ls = {
@@ -226,8 +226,9 @@ in
           fortls.enable = true;
           biome.enable = true;
           # Add the cpp for comment grammar/spelling
-          ltex = {
+          ltex_plus = {
             enable = true;
+
             config = {
               filetypes = [
                 "bib"

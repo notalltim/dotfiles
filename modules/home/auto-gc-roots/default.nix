@@ -280,7 +280,7 @@ in
           "Enabling auto-gc-roots without garbage collection can cause high disk usage use caution"
         ];
       })
-      (mkIf pkgs.stdenv.isLinux {
+      (mkIf pkgs.stdenv.hostPlatform.isLinux {
         systemd.user = {
           timers.auto-gc-roots = {
             Unit = {
@@ -311,7 +311,7 @@ in
           };
         };
       })
-      (lib.mkIf pkgs.stdenv.isDarwin {
+      (lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
         assertions = [
           (lib.hm.darwin.assertInterval "serivices.auto-gc-roots.frequency" cfg.frequency pkgs)
         ];

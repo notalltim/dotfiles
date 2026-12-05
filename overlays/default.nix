@@ -9,6 +9,7 @@ let
     agenix-rekey = inputs.agenix-rekey.overlays.default;
     nur = inputs.nur.overlays.default;
     nix-index-database = inputs.nix-index-database.overlays.nix-index;
+    hyprqt6engine = inputs.hyprqt6engine.overlays.default;
     packages = import ./packages.nix inputs;
     # nix = self.inputs.nix.overlays.default;
     packageOverrides = import ./overrides.nix;
