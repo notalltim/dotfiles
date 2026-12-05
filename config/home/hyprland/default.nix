@@ -524,7 +524,7 @@ in
                   "100%-525"
                   "80"
                 ];
-                match.class = ".blueman-manager-wrapped";
+                match.class = "blueman-manager";
               }
               {
                 name = "nm-editor";
