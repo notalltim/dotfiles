@@ -55,24 +55,59 @@ in
       };
     };
 
-    systemd.user.services.dptmount = {
-      Unit = {
-        Description = "Mount dpt-rp1 device";
-      };
-      Service =
-        let
-          mountDir = "${config.xdg.userDirs.documents}/dpt/";
-        in
-        {
-          ExecStartPre = "${lib.getExe' pkgs.coreutils "mkdir"} -p ${mountDir}";
-          ExecStart = "${lib.getExe' pkgs.dpt-rp1-py "dptmount"} ${mountDir}";
-
-          # Retry Logic
-          Restart = "on-failure"; # Options: always, on-failure, on-abnormal, etc.
-          RestartSec = "5s"; # Time to wait before retrying
+    systemd.user.services = {
+      dptmount = {
+        Unit = {
+          Description = "Mount dpt-rp1 device";
         };
-      Install = {
-        WantedBy = [ "default.target" ];
+
+        Service =
+          let
+            mountDir = "${config.xdg.userDirs.documents}/dpt/";
+          in
+          {
+            ExecStartPre = "${lib.getExe' pkgs.coreutils "mkdir"} -p ${mountDir}";
+            ExecStart = "${lib.getExe' pkgs.dpt-rp1-py "dptmount"} ${mountDir}";
+            ExecStopPost = "-/run/wrappers/bin/fusermount -u ${mountDir}";
+          };
+      };
+
+      dptmount-watcher = {
+        Unit = {
+          Description = "Watch for Sony Digital Paper via DNS-SD";
+          After = [ "default.target" ];
+        };
+
+        Service = {
+          Type = "simple";
+          Restart = "always";
+          RestartSec = "5s";
+          ExecStart = pkgs.writeShellScript "dptmount-watcher" ''
+            ${lib.getExe' pkgs.avahi "avahi-browse"} -p -d local _digitalpaper._tcp -r | \
+              while IFS=';' read -r event iface proto name type domain hostname address port txt; do
+                case "$event" in
+                  "=")
+                    # Only act on IPv4 address records (avoids fe80:: without zone ID)
+                    [[ "$address" == *:* ]] && continue
+
+                    # Verify port 8080 is live so stale 4500s PTR records don't trigger a dead mount
+                    if ${lib.getExe' pkgs.netcat-openbsd "nc"} -z -w 2 "$address" "$port" 2>/dev/null; then
+                      ${lib.getExe' pkgs.systemd "systemctl"} --user is-active --quiet dptmount.service || \
+                        ${lib.getExe' pkgs.systemd "systemctl"} --user start dptmount.service
+                    fi
+                    ;;
+                  "-")
+                    ${lib.getExe' pkgs.systemd "systemctl"} --user is-active --quiet dptmount.service && \
+                      ${lib.getExe' pkgs.systemd "systemctl"} --user stop dptmount.service
+                    ;;
+                esac
+              done
+          '';
+        };
+
+        Install = {
+          WantedBy = [ "default.target" ];
+        };
       };
     };
 

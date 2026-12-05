@@ -67,7 +67,13 @@ in
         useTextGreeter = true;
         settings = {
           default_session = {
-            command = "${getExe cfg.package} --config ${settingsFormat.generate "tuigreet.toml" config.programs.tuigreet.settings} --sessions ${config.services.displayManager.sessionData.desktops}/share/wayland-sessions";
+            command = builtins.concatStringsSep " " [
+              "${getExe cfg.package}"
+              "--config ${settingsFormat.generate "tuigreet.toml" config.programs.tuigreet.settings}"
+              "--remember"
+              "--remember-session"
+              "--sessions ${config.services.displayManager.sessionData.desktops}/share/wayland-sessions"
+            ];
             user = "greeter";
           };
         };
