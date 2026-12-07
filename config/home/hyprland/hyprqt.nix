@@ -13,10 +13,7 @@ let
 
   # Automatically pick the icon theme matching your Stylix polarity
   iconTheme =
-    if config.stylix.polarity == "light" then
-      config.stylix.iconTheme.light
-    else
-      config.stylix.iconTheme.dark;
+    if config.stylix.polarity == "light" then config.stylix.icons.light else config.stylix.icons.dark;
 
   # Generate a KColorScheme file from Stylix's Base16 palette
   stylixColorScheme = pkgs.writeText "stylix.colors" ''
