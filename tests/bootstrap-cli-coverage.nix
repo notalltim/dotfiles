@@ -1,7 +1,7 @@
 { inputs, pkgs }:
 let
   inherit (pkgs) lib;
-  testLib = import ./lib.nix { inherit inputs pkgs; };
+  testLib = import ./_lib.nix { inherit inputs pkgs; };
 
   # Minimal repo slice exposed to the offline test flake inside the VM so
   # `bootstrap --flake` executes the real nix eval introspection against our
@@ -88,6 +88,7 @@ pkgs.testers.runNixOSTest {
           inputs.lanzaboote.outPath
           inputs.agenix.outPath
           inputs.agenix-rekey.outPath
+          inputs.import-tree.outPath
         ];
       };
 
@@ -145,10 +146,11 @@ pkgs.testers.runNixOSTest {
         runner.succeed(
           "bootstrap --local --flake /tmp/scaffold --new-host --disk /dev/vdb --user alice --desktop headless newbox"
         )
-        for f in ["default.nix", "host.nix", "config.nix"]:
+        for f in ["flake-module.nix", "default.nix", "host.nix", "config.nix"]:
           path = f"/tmp/scaffold/hosts/newbox/{f}"
           runner.succeed(f"test -f {path}")
           runner.succeed(f"nix-instantiate --parse {path} >/dev/null")
+        runner.succeed("grep -q 'baseline.hosts.newbox.path = ./.;' /tmp/scaffold/hosts/newbox/flake-module.nix")
         runner.succeed("grep -q '/dev/vdb' /tmp/scaffold/hosts/newbox/config.nix")
         runner.succeed("grep -q 'alice' /tmp/scaffold/hosts/newbox/host.nix")
         runner.succeed("grep -q 'headless' /tmp/scaffold/hosts/newbox/host.nix")
@@ -159,6 +161,18 @@ pkgs.testers.runNixOSTest {
         runner.succeed("bootstrap --local --flake /tmp/scaffold --new-host autobox")
         runner.succeed("nix-instantiate --parse /tmp/scaffold/hosts/autobox/config.nix >/dev/null")
         runner.fail("grep -q 'device =' /tmp/scaffold/hosts/autobox/config.nix")
+
+        # Verify import-tree auto-discovers both scaffolded flake-module.nix files (and nothing else)
+        discovered = json.loads(
+          runner.succeed(
+            "nix eval --json --impure --expr '"
+            "map toString (((import ${inputs.import-tree.outPath}).match \".*/flake-module\\\\.nix\").leaves /tmp/scaffold)'"
+          )
+        )
+        assert sorted(discovered) == [
+          "/tmp/scaffold/hosts/autobox/flake-module.nix",
+          "/tmp/scaffold/hosts/newbox/flake-module.nix",
+        ], f"Unexpected import-tree discovery result: {discovered}"
 
         # Duplicate --new-host refuses to overwrite existing host directory
         out = runner.fail("bootstrap --local --flake /tmp/scaffold --new-host autobox 2>&1")

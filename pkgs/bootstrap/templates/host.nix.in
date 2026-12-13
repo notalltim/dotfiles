@@ -3,8 +3,8 @@
     hostNames = [ "@HOST@" ];
     hosts.@HOST@ = {
       platform = "nixos";
-      users.@USER@.userPubkey = ./@USER@.pub;
-      hostPubkey = ./@HOST@.pub;
+      users.@USER@.userPubkey = if builtins.pathExists ./@USER@.pub then ./@USER@.pub else null;
+      hostPubkey = if builtins.pathExists ./@HOST@.pub then ./@HOST@.pub else null;
       desktopEnvironment = "@DESKTOP@";
       hostPath = ./.;
     };

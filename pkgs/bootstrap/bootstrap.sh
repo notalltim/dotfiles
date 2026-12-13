@@ -302,15 +302,16 @@ scaffold_new_host() {
   mkdir -p "$HOST_DIR"
   cp "$TEMPLATES_DIR/default.nix" "$HOST_DIR/default.nix"
   chmod 644 "$HOST_DIR/default.nix"
+  render_template "$TEMPLATES_DIR/flake-module.nix.in" "$HOST_DIR/flake-module.nix" "$disk_device_line"
   render_template "$TEMPLATES_DIR/host.nix.in" "$HOST_DIR/host.nix" "$disk_device_line"
   render_template "$TEMPLATES_DIR/config.nix.in" "$HOST_DIR/config.nix" "$disk_device_line"
   git_stage "$HOST_DIR"
 
-  echo "[ok] Created $HOST_DIR (default.nix, host.nix, config.nix)."
+  echo "[ok] Created $HOST_DIR (flake-module.nix, default.nix, host.nix, config.nix)."
+  echo "     Auto-discovered by import-tree — no manual edits to hosts/ or flake.nix needed!"
   echo ""
-  echo "Next steps:"
-  echo "  1. Register '$HOST = { };' under nixosHosts in hosts/default.nix"
-  echo "  2. Re-run bootstrap to capture hosts/$HOST/facter.json, generate agenix keys, and install."
+  echo "Next step:"
+  echo "  Re-run bootstrap (without --new-host) to capture hosts/$HOST/facter.json, generate agenix keys, and install."
 }
 
 # ---------------------------------------------------------------------------
@@ -448,7 +449,9 @@ stage_agenix_keys() {
 
   if [ ! -f "$host_key_age" ]; then
     echo "[..] Generating agenix bootstrap keys for $HOST (touch YubiKey if prompted)..."
-    (cd "$FLAKE_DIR" && agenix generate --tags "bootstrap-$HOSTNAME" && agenix rekey)
+    (cd "$FLAKE_DIR" && agenix generate --tags "bootstrap-$HOSTNAME")
+    git_stage "$HOST_DIR"
+    (cd "$FLAKE_DIR" && agenix rekey)
     git_stage "$HOST_DIR"
   fi
 

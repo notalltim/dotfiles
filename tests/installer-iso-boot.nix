@@ -1,7 +1,7 @@
 { inputs, pkgs }:
 let
   inherit (pkgs) lib;
-  testLib = import ./lib.nix { inherit inputs pkgs; };
+  testLib = import ./_lib.nix { inherit inputs pkgs; };
 
   # Build a real bootable ISO image using our exact installer/module.nix,
   # adding only deterministic test networking + the test SSH pubkey so
@@ -182,7 +182,7 @@ pkgs.testers.runNixOSTest {
 
         # Confirm the built-in detached reboot actually rebooted iso_vm directly
         # into the freshly installed encrypted NixOS disk (Lanzaboote UKI -> LUKS prompt).
-        iso_vm.wait_for_console_text(r"Please enter passphrase|Starting password query on /dev/ttyS0")
+        iso_vm.wait_for_console_text(r"Please enter (passphrase|recovery key)|Starting password query on /dev/ttyS0")
 
       iso_vm.crash()
       controller.shutdown()

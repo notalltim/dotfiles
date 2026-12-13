@@ -200,15 +200,17 @@ let
 
       with subtest("Boot 1: Target boots unsigned Lanzaboote UKI, generates keys, stages auto-enroll, and auto-reboots"):
         target.start(allow_reboot=True)
-        target.wait_for_console_text(r"Please enter passphrase|Starting password query on /dev/ttyS0")
+        target.wait_for_console_text(r"Please enter (passphrase|recovery key)|Starting password query on /dev/ttyS0")
         target.send_console(f"{bootstrap_pass}\n")
         # Consume Boot 1's backdoor connection before auto-reboot disconnects it
         target.connect()
 
         # prepare-sb-auto-enroll.service generates keys, writes {PK,KEK,db}.auth,
         # re-signs the ESP, and triggers SuccessAction=reboot.
-        # On Boot 2, systemd-boot enrolls keys into UEFI NVRAM and boots under Secure Boot.
-        target.wait_for_console_text(r"Please enter passphrase|Starting password query on /dev/ttyS0")
+        # Wait for Boot 2's kernel to enter initrd so all Boot 1 console lines
+        # are drained before waiting on Boot 2's LUKS prompt.
+        target.wait_for_console_text("Run /init as init process")
+        target.wait_for_console_text(r"Please enter (passphrase|recovery key)|Starting password query on /dev/ttyS0")
         target.send_console(f"{bootstrap_pass}\n")
         target.connected = False
         target.connect()
@@ -285,7 +287,7 @@ let
         target.wait_for_console_text(r"Please enter TPM2 PIN|Starting password query on /dev/ttyS0")
         target.send_console(f"{tpm_pin}\n")
         target.wait_for_console_text("TPM key integrity check failed")
-        target.wait_for_console_text(r"Please enter passphrase|Starting password query on /dev/ttyS0")
+        target.wait_for_console_text(r"Please enter (passphrase|recovery key)|Starting password query on /dev/ttyS0")
         target.send_console(f"{backup_secret}\n")
         target.wait_for_unit("multi-user.target")
 

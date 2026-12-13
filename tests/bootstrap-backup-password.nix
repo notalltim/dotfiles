@@ -1,7 +1,7 @@
 { inputs, pkgs }:
 let
   inherit (pkgs) lib;
-  testLib = import ./lib.nix { inherit inputs pkgs; };
+  testLib = import ./_lib.nix { inherit inputs pkgs; };
 in
 pkgs.testers.runNixOSTest {
   name = "bootstrap-backup-password";

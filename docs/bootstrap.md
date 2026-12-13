@@ -69,14 +69,13 @@ sudo bootstrap --local --flake ~/dotfiles <host>
 
 ## Onboarding a Brand-New Host
 
-1. Scaffold the host directory (for single-disk machines, `--disk` is optional because `config/nixos/facter.nix` auto-detects the sole non-USB internal disk from `facter.json`):
+1. Scaffold the host directory (auto-discovered via `import-tree` using `hosts/<newhost>/flake-module.nix` — no manual registration needed; for single-disk machines, `--disk` is optional because `config/nixos/facter.nix` auto-detects the sole non-USB internal disk from `facter.json`):
    ```bash
    nix run .#bootstrap -- --remote root@<target-ip> --new-host <newhost>
    # Or specify explicit disk / user / desktop for multi-disk or custom hosts:
    nix run .#bootstrap -- --remote root@<target-ip> --new-host --disk /dev/disk/by-id/<id> --user tgallion --desktop hyprland <newhost>
    ```
-2. Register `<newhost> = { };` under `nixosHosts` in `hosts/default.nix`.
-3. Run `nix run .#bootstrap -- --remote root@<target-ip> --refresh-facter <newhost>` to capture `hosts/<newhost>/facter.json`, generate `agenix` bootstrap keys, partition, enroll the backup recovery key, and install.
+2. Run `nix run .#bootstrap -- --remote root@<target-ip> --refresh-facter <newhost>` to capture `hosts/<newhost>/facter.json`, generate `agenix` bootstrap keys, partition, enroll the backup recovery key, and install.
    *(If decrypting with a backup YubiKey instead of the default master identity, pass `--age-identity config/shared/secrets/identities/<key>.pub`.)*
 
 ---

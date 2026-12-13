@@ -65,11 +65,13 @@
     };
     # Hardware specific modules
     nixos-hardware.url = "github:NixOS/nixos-hardware";
-    # Configure flakes throug modules
+    # Configure flakes through modules
     flake-parts = {
       url = "github:hercules-ci/flake-parts";
       inputs.nixpkgs-lib.follows = "nixpkgs";
     };
+    # Auto-discover flake-module.nix files across the repository
+    import-tree.url = "github:denful/import-tree";
     # Formatters
     treefmt-nix = {
       url = "github:numtide/treefmt-nix";
@@ -110,21 +112,14 @@
   };
 
   outputs =
-    inputs@{ flake-parts, ... }:
+    inputs@{ flake-parts, import-tree, ... }:
     flake-parts.lib.mkFlake { inherit inputs; } (
       { inputs, ... }: {
-        imports = with inputs; [
-          home-manager.flakeModules.default
-          treefmt-nix.flakeModule
-          agenix-rekey.flakeModule
-          ./config
-          ./modules
-          ./users
-          ./overlays
-          ./pkgs
-          ./hosts
-          ./installer
-          ./tests
+        imports = [
+          inputs.home-manager.flakeModules.default
+          inputs.treefmt-nix.flakeModule
+          inputs.agenix-rekey.flakeModule
+          (import-tree.match ".*/flake-module\\.nix" ./.)
         ];
 
         systems = [
