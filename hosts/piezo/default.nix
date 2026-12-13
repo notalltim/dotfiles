@@ -1,35 +1,21 @@
 { ... }: {
-  imports = [
-    ./hardware.nix
-    ./disk.nix
-    {
-      _module.args = {
-        disk = "/dev/vda";
-        withSwap = false;
-      };
-    }
-  ];
+  imports = [ ./hardware.nix ];
+
+  baseline = {
+    disk = {
+      enable = true;
+      device = "/dev/vda";
+      imageSize = "10G";
+    };
+    secureboot.enable = true;
+  };
 
   users.users.tgallion = {
     isNormalUser = true;
     extraGroups = [ "wheel" ]; # Enable ‘sudo’ for the user.
     initialPassword = "test";
   };
-  boot.loader = {
-    systemd-boot = {
-      enable = true;
-      xbootldrMountPoint = "/boot";
-    };
-    efi = {
-      canTouchEfiVariables = true;
-      efiSysMountPoint = "/efi";
-    };
-    timeout = 3;
-  };
-  disko.devices.disk.disk0.imageSize = "10G";
-  boot.initrd = {
-    systemd.enable = true;
-  };
+  boot.loader.timeout = 3;
   programs.fish.enable = true;
   system.stateVersion = "25.05";
 }

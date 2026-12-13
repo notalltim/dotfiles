@@ -7,9 +7,16 @@
   ...
 }:
 let
-  inherit (lib) foldl' recursiveUpdate fileset;
+  inherit (lib)
+    concatMapAttrs
+    fileset
+    mapAttrs
+    mapAttrs'
+    nameValuePair
+    ;
   inherit (fileset) toSource unions;
-  # Make the build more reproducible perhaps there is a better way
+
+  # Minimal flake source for nixpkgs registry / nix-path reproducibility
   flakeSource = toSource {
     root = ../.;
     fileset = unions [
@@ -22,13 +29,34 @@ let
       ../modules/default.nix
       ../hosts/default.nix
       ../users/default.nix
+      ../installer/default.nix
+      ../tests/default.nix
     ];
   };
 
   inherit (config) flake;
 
-  mkNixOSHost = host: extraModules: {
-    ${host} = withSystem "x86_64-linux" (
+  # Register NixOS hosts here. A standard facter-based host only needs:
+  #   <hostname> = { };
+  nixosHosts = {
+    aurora = { };
+    corona = {
+      extraModules = [ ./corona/hardware.nix ];
+      homeUsers = [ "tgallion" ];
+    };
+    piezo = {
+      nixosModule = ./piezo/host.nix;
+      extraModules = [ ./piezo ];
+    };
+  };
+
+  mkNixOSHost =
+    host:
+    {
+      extraModules ? [ ],
+      ...
+    }:
+    withSystem "x86_64-linux" (
       { system, pkgs, ... }:
       inputs.nixpkgs.lib.nixosSystem {
         inherit system pkgs;
@@ -36,7 +64,7 @@ let
         specialArgs = { inherit self host flakeSource; };
       }
     );
-  };
+
   mkHomeManagerHost = user: host: {
     "${user}@${host}" = withSystem "x86_64-linux" (
       { pkgs, ... }:
@@ -54,28 +82,36 @@ let
       }
     );
   };
-  moduleOutput = host: {
-    homeModules."host-${host}" = ./${host}/host.nix;
-    nixosModules."host-${host}" = ./${host};
-  };
-  moduleOutputs =
-    hosts:
-    foldl' (acc: host: recursiveUpdate acc (moduleOutput host)) {
-      nixosModules.host-piezo = ./piezo/host.nix;
-      homeModules.host-piezo = ./piezo/host.nix;
-    } hosts;
 in
 {
   flake = {
-    nixosConfigurations =
-      (mkNixOSHost "corona" [ ./corona/hardware.nix ])
-      // (mkNixOSHost "piezo" [ ./piezo ])
-      // (mkNixOSHost "aurora" [ ]);
+    nixosConfigurations = mapAttrs mkNixOSHost nixosHosts;
 
-    homeConfigurations = mkHomeManagerHost "tgallion" "corona";
-  }
-  // moduleOutputs [
-    "corona"
-    "aurora"
-  ];
+    homeConfigurations = concatMapAttrs (
+      host:
+      {
+        homeUsers ? [ ],
+        ...
+      }:
+      lib.foldl' (acc: user: acc // mkHomeManagerHost user host) { } homeUsers
+    ) nixosHosts;
+
+    nixosModules = mapAttrs' (
+      host:
+      {
+        nixosModule ? ./${host},
+        ...
+      }:
+      nameValuePair "host-${host}" nixosModule
+    ) nixosHosts;
+
+    homeModules = mapAttrs' (
+      host:
+      {
+        homeModule ? ./${host}/host.nix,
+        ...
+      }:
+      nameValuePair "host-${host}" homeModule
+    ) nixosHosts;
+  };
 }

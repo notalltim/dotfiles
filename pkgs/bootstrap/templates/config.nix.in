@@ -1,0 +1,31 @@
+{
+  config,
+  lib,
+  ...
+}:
+let
+  inherit (lib) mkIf;
+  host = config.baseline.host.name;
+in
+{
+  config = mkIf (host == "@HOST@") {
+    hardware.facter = {
+      enable = true;
+      reportPath = ./facter.json;
+    };
+
+    baseline = {
+      disk = {
+        enable = true;@DISK_DEVICE_LINE@
+      };
+      secureboot.enable = true;
+      networking.enable = true;
+      audio.enable = true;
+      stylix.enable = true;
+    };
+
+    services.openssh.enable = true;
+    programs.fish.enable = true;
+    system.stateVersion = "@STATE_VERSION@";
+  };
+}

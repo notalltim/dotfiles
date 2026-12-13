@@ -17,6 +17,7 @@ let
   nixosUpstream = lib.attrsets.concatMapAttrs (name: value: { "upstream-${name}" = value; }) {
     inherit (inputs.home-manager.nixosModules) home-manager;
     disko = inputs.disko.nixosModules.default;
+    lanzaboote = inputs.lanzaboote.nixosModules.lanzaboote;
     agenix = inputs.agenix.nixosModules.default;
     agenix-rekey = inputs.agenix-rekey.nixosModules.default;
     inherit (inputs.stylix.nixosModules) stylix;
@@ -45,6 +46,7 @@ in
         "25-05-compat" = ./home/25-05-compat.nix;
         obs-studio = ./home/obs-studio.nix;
         flameshot = ./home/flameshot.nix;
+        ai = ./home/ai;
       })
       // shared
       // homeUpstream;
@@ -61,6 +63,7 @@ in
         hyprland = ./nixos/hyprland.nix;
         secureboot = ./nixos/secureboot.nix;
         displays = ./nixos/displays.nix;
+        disk = ./nixos/disk.nix;
         "25-05-compat" = ./nixos/25-05-compat.nix;
         obs-studio = ./nixos/obs-studio.nix;
         facter = ./nixos/facter.nix;

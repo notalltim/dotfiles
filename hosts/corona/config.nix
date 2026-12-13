@@ -20,19 +20,8 @@ in
       displays.enable = true;
       stylix.enable = true;
       networking.enable = true;
-      secureboot = {
-        enable = true;
-        factorySignatures = {
-          dell-KEK = {
-            file = ./secureboot/factory/dell-KEK.esl;
-            type = "KEK";
-          };
-          dell-db = {
-            file = ./secureboot/factory/dell-db.esl;
-            type = "db";
-          };
-        };
-      };
+      # Disabled until corona is reprovisioned with baseline.disk + Lanzaboote
+      secureboot.enable = false;
       homeCommon = {
         programs.firefox.package = GPUOffloadApp pkgs.firefox "firefox";
         services.kanshi = {
@@ -83,6 +72,7 @@ in
     # Bootloader.
     boot.loader.systemd-boot.enable = true;
     boot.loader.efi.canTouchEfiVariables = true;
+    boot.lanzaboote.autoEnrollKeys.includeFirmwareBuiltinKeys = true;
 
     # Automatically update the timezone based on location
     services.automatic-timezoned.enable = true;

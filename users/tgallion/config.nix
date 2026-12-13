@@ -59,6 +59,7 @@ mkIf (user.name == "tgallion") {
 
   # Common config expressed as basic modules
   baseline = {
+    ai.enable = true;
     nixvim = {
       enableAll = true;
       completion.codeium.apikey = ./secrets/codeium-apikey.age;

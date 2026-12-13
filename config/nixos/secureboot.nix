@@ -2,357 +2,284 @@
   config,
   lib,
   pkgs,
-  baselineLib,
   ...
 }:
 let
   inherit (lib)
+    mkDefault
     mkEnableOption
+    mkForce
     mkIf
-    mkOption
-    escapeShellArg
-    removeSuffix
-    removePrefix
-    getExe
-    getExe'
-    mapAttrsToList
-    filterAttrs
-    concatStringsSep
-    mkMerge
-    mapAttrs
     ;
-  inherit (lib.types)
-    nullOr
-    path
-    submodule
-    str
-    attrsOf
-    enum
-    ;
-  inherit (baselineLib) mkPathReproducible;
   cfg = config.baseline.secureboot;
-  inherit (config.baseline.host) hostPath hostname;
-  fromSecret =
-    file: srcExt: ext:
-    escapeShellArg (removeSuffix ".${srcExt}.age" file + ".${ext}");
-  decryptFile = decrypt: file: "${decrypt} ${escapeShellArg file}";
+  diskCfg = config.baseline.disk;
+  lbCfg = config.boot.lanzaboote;
 
-  securebootTags = [
-    "secureboot"
-    "secureboot-${hostname}"
-  ];
+  defaultLuksDevice =
+    if diskCfg.enable then config.boot.initrd.luks.devices.${diskCfg.luksName}.device or null else null;
+
+  enrollTpmScript = pkgs.writeShellApplication {
+    name = "baseline-enroll-tpm";
+    runtimeInputs = with pkgs; [
+      coreutils
+      cryptsetup
+      jq
+      sbctl
+      systemd
+      tpm2-tools
+    ];
+    text = ''
+      set -euo pipefail
+
+      DEVICE=${lib.escapeShellArg (if defaultLuksDevice != null then defaultLuksDevice else "")}
+      PCRLOCK_POLICY=${lib.escapeShellArg lbCfg.measuredBoot.pcrlockPolicy}
+      INSTALL_HOOK=${lib.escapeShellArg config.boot.loader.external.installHook}
+      MEASURED_BOOT=${lib.boolToString lbCfg.measuredBoot.enable}
+      WITH_PIN=${lib.boolToString (if diskCfg.enable then diskCfg.tpm2.withPin else true)}
+      WIPE_PASSWORD=0
+      ENROLL_RECOVERY=0
+      SKIP_SB_CHECK=0
+      RECOVERY_OUT=""
+      UNLOCK_KEY_FILE=""
+      TPM_PIN_FILE=""
+
+      usage() {
+        cat <<'EOF'
+      Usage: baseline-enroll-tpm [options]
+
+      Verifies Secure Boot and measured boot (systemd-pcrlock), ensures a
+      standalone backup recovery key is enrolled, binds LUKS2 unlock to TPM2
+      (+ PIN), and optionally wipes the temporary bootstrap password slot.
+
+      Options:
+        --device <path>            LUKS2 block device (defaults to NixOS config)
+        --enroll-recovery-key      Enroll a new standalone recovery key if missing
+        --recovery-key-out <path>  Write newly generated recovery key to file (0600)
+        --wipe-password            Wipe password keyslots after TPM2 + backup verified
+        --unlock-key-file <path>   Existing LUKS passphrase/keyfile (non-interactive)
+        --tpm-pin-file <path>      TPM2 PIN file (non-interactive, for automation/tests)
+        --skip-sb-check            Skip UEFI Secure Boot enabled assertion
+        -h, --help                 Show this help
+      EOF
+      }
+
+      require_arg() {
+        if [ "$1" -lt 2 ]; then
+          echo "Error: Option '$2' requires an argument." >&2
+          usage >&2
+          exit 1
+        fi
+      }
+
+      while [ $# -gt 0 ]; do
+        case "$1" in
+          --device)
+            require_arg $# "$1"
+            DEVICE="$2"
+            shift 2
+            ;;
+          --enroll-recovery-key)
+            ENROLL_RECOVERY=1
+            shift
+            ;;
+          --recovery-key-out)
+            require_arg $# "$1"
+            RECOVERY_OUT="$2"
+            ENROLL_RECOVERY=1
+            shift 2
+            ;;
+          --wipe-password)
+            WIPE_PASSWORD=1
+            shift
+            ;;
+          --unlock-key-file)
+            require_arg $# "$1"
+            UNLOCK_KEY_FILE="$2"
+            shift 2
+            ;;
+          --tpm-pin-file)
+            require_arg $# "$1"
+            TPM_PIN_FILE="$2"
+            shift 2
+            ;;
+          --skip-sb-check)
+            SKIP_SB_CHECK=1
+            shift
+            ;;
+          -h|--help)
+            usage
+            exit 0
+            ;;
+          *)
+            echo "Unknown option: $1" >&2
+            usage >&2
+            exit 1
+            ;;
+        esac
+      done
+
+      if [ "$EUID" -ne 0 ]; then
+        echo "Error: baseline-enroll-tpm must be run as root." >&2
+        exit 1
+      fi
+
+      if [ -z "$DEVICE" ] || [ ! -b "$DEVICE" ]; then
+        echo "Error: LUKS device '$DEVICE' not found. Pass --device <path>." >&2
+        exit 1
+      fi
+
+      if [ "$SKIP_SB_CHECK" -eq 0 ]; then
+        if ! bootctl status 2>/dev/null | grep -q "Secure Boot: enabled"; then
+          echo "Error: UEFI Secure Boot is not enabled yet." >&2
+          echo "Reboot first so systemd-boot can finish auto-enrolling Secure Boot keys." >&2
+          exit 1
+        fi
+        echo "[ok] UEFI Secure Boot is enabled."
+      fi
+
+      if [ ! -e /dev/tpmrm0 ] && [ ! -e /dev/tpm0 ]; then
+        echo "Error: No TPM2 device found (/dev/tpmrm0)." >&2
+        exit 1
+      fi
+      echo "[ok] TPM2 device detected."
+
+      if [ "$MEASURED_BOOT" = "true" ]; then
+        if ! /run/current-system/systemd/lib/systemd/systemd-pcrlock is-supported >/dev/null 2>&1; then
+          echo "Error: systemd-pcrlock reports this host is not supported." >&2
+          exit 1
+        fi
+        echo "[..] Refreshing Lanzaboote measurements and systemd-pcrlock policy..."
+        "$INSTALL_HOOK"
+        if [ ! -f "$PCRLOCK_POLICY" ]; then
+          echo "Error: Expected pcrlock policy at $PCRLOCK_POLICY was not generated." >&2
+          exit 1
+        fi
+        echo "[ok] Measured boot policy ready at $PCRLOCK_POLICY."
+      fi
+
+      CRED_DIR=""
+      cleanup() {
+        if [ -n "$CRED_DIR" ] && [ -d "$CRED_DIR" ]; then
+          rm -rf "$CRED_DIR"
+        fi
+      }
+      trap cleanup EXIT
+
+      if [ -n "$UNLOCK_KEY_FILE" ] || [ -n "$TPM_PIN_FILE" ]; then
+        CRED_DIR="$(mktemp -d)"
+        chmod 700 "$CRED_DIR"
+        if [ -n "$UNLOCK_KEY_FILE" ]; then
+          (umask 077 && tr -d '\r\n' < "$UNLOCK_KEY_FILE" > "$CRED_DIR/cryptenroll.passphrase")
+        fi
+        if [ -n "$TPM_PIN_FILE" ]; then
+          (umask 077 && tr -d '\r\n' < "$TPM_PIN_FILE" > "$CRED_DIR/cryptenroll.new-tpm2-pin")
+        fi
+        export CREDENTIALS_DIRECTORY="$CRED_DIR"
+      fi
+
+      has_token_type() {
+        local token_type="$1"
+        cryptsetup luksDump "$DEVICE" --dump-json-metadata \
+          | jq -e --arg t "$token_type" '.tokens | to_entries | any(.value.type == $t)' >/dev/null
+      }
+
+      has_password_keyslot() {
+        cryptsetup luksDump "$DEVICE" --dump-json-metadata \
+          | jq -e '
+            (.tokens | to_entries | map(.value.keyslots[]) | unique) as $token_slots
+            | (.keyslots | keys) - $token_slots
+            | length > 0
+          ' >/dev/null
+      }
+
+      if ! has_token_type "systemd-recovery"; then
+        if [ "$ENROLL_RECOVERY" -eq 1 ]; then
+          echo "[..] Enrolling standalone LUKS backup recovery key..."
+          if [ -n "$RECOVERY_OUT" ]; then
+            (umask 077 && systemd-cryptenroll --recovery-key "$DEVICE" > "$RECOVERY_OUT")
+            echo "[ok] Recovery key saved to $RECOVERY_OUT (store securely offline!)."
+          else
+            systemd-cryptenroll --recovery-key "$DEVICE"
+            echo "[!!] Save the recovery key above in a secure offline location!"
+          fi
+        elif [ "$WIPE_PASSWORD" -eq 1 ]; then
+          echo "Error: Refusing --wipe-password without a standalone recovery key (systemd-recovery) enrolled on $DEVICE." >&2
+          echo "Re-run with --enroll-recovery-key (or omit --wipe-password to keep your backup password)." >&2
+          exit 1
+        elif has_password_keyslot; then
+          echo "[ok] Existing standalone backup password keyslot detected (keeping password slot)."
+        else
+          echo "Error: No standalone backup recovery key or password slot detected on $DEVICE." >&2
+          echo "Re-run with --enroll-recovery-key before binding TPM2." >&2
+          exit 1
+        fi
+      else
+        echo "[ok] Existing standalone backup recovery key detected."
+      fi
+
+      ENROLL_ARGS=(
+        --wipe-slot=tpm2
+        --tpm2-device=auto
+      )
+      if [ "$WITH_PIN" = "true" ]; then
+        ENROLL_ARGS+=(--tpm2-with-pin=yes)
+      else
+        ENROLL_ARGS+=(--tpm2-with-pin=no)
+      fi
+      if [ "$MEASURED_BOOT" = "true" ]; then
+        ENROLL_ARGS+=(--tpm2-pcrlock="$PCRLOCK_POLICY")
+      else
+        ENROLL_ARGS+=(--tpm2-pcrs=0+7)
+      fi
+
+      echo "[..] Enrolling TPM2 unlock on $DEVICE..."
+      systemd-cryptenroll "''${ENROLL_ARGS[@]}" "$DEVICE"
+      echo "[ok] TPM2 enrollment complete."
+
+      if [ "$WIPE_PASSWORD" -eq 1 ]; then
+        if ! has_token_type "systemd-recovery" || ! has_token_type "systemd-tpm2"; then
+          echo "Error: Refusing to wipe password slots without both recovery and TPM2 tokens verified." >&2
+          exit 1
+        fi
+        echo "[..] Wiping temporary bootstrap password slot(s)..."
+        systemd-cryptenroll --wipe-slot=password "$DEVICE"
+        echo "[ok] Bootstrap password slot wiped. Unlock now uses TPM2 (+ PIN) or your backup recovery key."
+      fi
+    '';
+  };
 in
 {
-  options.baseline.secureboot = {
-    enable = mkEnableOption "Enable secureboot configuration";
-    enableMicrosoftKeys = mkEnableOption "Enable microsoft signing keys" // {
-      default = true;
-    };
-    pkiPath = mkOption {
-      type = nullOr path;
-      default = hostPath + "/secureboot";
-    };
-    factorySignatures = mkOption {
-      type = attrsOf (
-        submodule (
-          { name, ... }: {
-            options = {
-              name = mkOption {
-                type = str;
-                default = name;
-              };
-              file = mkOption {
-                apply = mkPathReproducible;
-                type = path;
-              };
-              type = mkOption {
-                type = enum [
-                  "db"
-                  "KEK"
-                ];
-              };
-            };
-          }
-        )
-      );
-      default = { };
-    };
-  };
-  config = mkMerge [
-    (mkIf cfg.enableMicrosoftKeys {
-      baseline.secureboot.factorySignatures =
-        let
-          fetchMicrosoft =
-            {
-              name,
-              id,
-              hash,
-              ...
-            }:
-            {
-              fetchurl,
-              sbsigntool,
-              runCommand,
-            }:
-            let
-              src = fetchurl {
-                url = "https://go.microsoft.com/fwlink/p/?linkid=${id}";
-                inherit hash name;
-              };
-            in
-            runCommand "${name}.esl" { } ''
-              ${sbsigntool}/bin/sbsiglist --owner 77fa9abd-0359-4d32-bd60-28f4e78f784b --type x509 --output $out ${src}
-            '';
-        in
-        mapAttrs
-          (name: info: {
-            inherit (info) type;
-            file = pkgs.callPackage (fetchMicrosoft (info // { inherit name; })) { };
-          })
-          {
-            "ms-db-2011" = {
-              id = "321192";
-              hash = "sha256-6OlfBzOlXoute+ChQT7iPFH86mSzyPpqeGk1/dzHGWE=";
-              type = "db";
-            };
-            "ms-kek-2011" = {
-              id = "321185";
-              hash = "sha256-oRF/UWoyzvy6Py0azhCoeXL9a76P4NC5luCeZdgCpQM=";
-              type = "KEK";
-            };
-            "ms-uefi-db-2011" = {
-              id = "321194";
-              hash = "sha256-SOmbmR9X/FL3YUlZm/8KWMRxVCKbn41gOsQNNQAkhQc=";
-              type = "db";
-            };
-            "ms-db-2023" = {
-              id = "2239776";
-              hash = "sha256-B28f6pCsKRVev3fBdoL3Xx/dG+GW2jAtyEYeNQqa4zA=";
-              type = "db";
-            };
-            "ms-kek-2023" = {
-              id = "2239775";
-              hash = "sha256-PNPwMJ7a4ih2epdt1A2fSv/E+9Uhjy6Mw8ndl+isb50=";
-              type = "KEK";
-            };
-            "ms-uefi-db-2023" = {
-              id = "2239872";
-              hash = "sha256-9hJONBJb7j/m15pXTqp7kcDnvZ2SnBoyEXjv1hHa2QE=";
-              type = "db";
-            };
-          };
-    })
-    (mkIf cfg.enable {
-      age = {
-        generators =
-          let
-            authScript =
-              {
-                name,
-                pkgs,
-                crtFile,
-                keyCommand,
-                keyCrt,
-                eslFile,
-                guidCommand,
-              }:
-              let
-                cert-to-efi-sig-list = getExe' pkgs.efitools "cert-to-efi-sig-list";
-                sign-efi-sig-list = getExe' pkgs.efitools "sign-efi-sig-list";
-                mkfifo = getExe' pkgs.coreutils "mkfifo";
-                printf = getExe' pkgs.coreutils "printf";
-                rm = getExe' pkgs.coreutils "rm";
-                cat = getExe' pkgs.coreutils "cat";
-                factorySignatures = concatStringsSep " " (
-                  mapAttrsToList (_: sig: "${sig.file}") (
-                    filterAttrs (_: sig: sig.type == name) cfg.factorySignatures
-                  )
-                );
-              in
-              ''
-                ${mkfifo} priv_key_pipe auth_pipe
-                ${keyCommand} > priv_key_pipe &
-                ${printf} "\tGenerating ${name} ESL\n" >&2
-                ${cert-to-efi-sig-list} -g "$(${guidCommand})" ${crtFile} ${eslFile}
-                ${cat} /dev/null ${factorySignatures} >> ${eslFile}
+  options.baseline.secureboot.enable = mkEnableOption "Lanzaboote UEFI Secure Boot & Measured Boot";
 
-                ${printf} "\tSigning ${name} ESL to Auth\n" >&2
-                ${sign-efi-sig-list} -g "$(${guidCommand})" \
-                                     -k priv_key_pipe -c ${keyCrt} \
-                                     ${name} ${eslFile} auth_pipe &
-                ${cat} auth_pipe
-                ${rm} priv_key_pipe auth_pipe
-              '';
-            keyScript =
-              {
-                name,
-                pkgs,
-                crtFile,
-                cerFile,
-              }:
-              let
-                openssl = getExe pkgs.openssl;
-                mkfifo = getExe' pkgs.coreutils "mkfifo";
-                printf = getExe' pkgs.coreutils "printf";
-                rm = getExe' pkgs.coreutils "rm";
-                cat = getExe' pkgs.coreutils "cat";
-              in
-              ''
-                ${mkfifo} key_pipe
-                ${printf} "\tGenerating ${name} Key and CRT\n" >&2
-                ${openssl} req -newkey rsa:4096 -nodes \
-                               -keyout key_pipe -new -x509 -sha256 \
-                               -days 3650 -subj "/CN=${hostname} ${name}/" \
-                               -out ${crtFile} 2> /dev/null &
-                ${cat} key_pipe
-                ${printf} "\tGenerating ${name} DER\n" >&2
-                ${openssl} x509 -outform DER -in ${crtFile} -out ${cerFile}
-                ${rm} key_pipe
-              '';
-          in
-          {
-            GUID = { pkgs, ... }: ''
-              ${pkgs.util-linux}/bin/uuidgen --random
-            '';
+  config = mkIf cfg.enable {
+    boot.loader.systemd-boot.enable = mkForce false;
 
-            secureboot-key =
-              {
-                pkgs,
-                file,
-                name,
-                ...
-              }:
-              keyScript {
-                inherit pkgs;
-                name = removeSuffix "-key" (removePrefix "secureboot-" name);
-                crtFile = fromSecret file "key" "crt";
-                cerFile = fromSecret file "key" "cer";
-              };
-
-            secureboot-auth =
-              {
-                pkgs,
-                decrypt,
-                deps,
-                name,
-                file,
-                ...
-              }:
-              authScript {
-                inherit pkgs;
-                name = removeSuffix "-auth" (removePrefix "secureboot-" name);
-                guidCommand = decryptFile decrypt deps.secureboot-GUID.file;
-                keyCommand = decryptFile decrypt deps.signingKey.file;
-                keyCrt = fromSecret deps.signingKey.file "key" "crt";
-                crtFile = fromSecret file "auth" "crt";
-                eslFile = fromSecret file "auth" "esl";
-              };
-
-            noPK =
-              {
-                pkgs,
-                decrypt,
-                deps,
-                ...
-              }:
-              authScript {
-                inherit pkgs;
-                name = "PK";
-                guidCommand = decryptFile decrypt deps.secureboot-GUID.file;
-                keyCommand = decryptFile decrypt deps.secureboot-PK-key.file;
-                keyCrt = fromSecret deps.secureboot-PK-key.file "key" "crt";
-                crtFile = "/dev/null";
-                eslFile = "/dev/null";
-              };
-
-          };
-        secrets = {
-
-          secureboot-GUID = {
-            rekeyFile = cfg.pkiPath + "/GUID.age";
-            generator = {
-              script = "GUID";
-              tags = securebootTags ++ [ "secureboot-GUID-${hostname}" ];
-            };
-          };
-
-          secureboot-PK-key = {
-            rekeyFile = cfg.pkiPath + "/keys/PK/PK.key.age";
-            generator = {
-              script = "secureboot-key";
-              tags = securebootTags ++ [ "secureboot-PK-${hostname}-key" ];
-            };
-          };
-
-          secureboot-PK-auth = {
-            rekeyFile = cfg.pkiPath + "/keys/PK/PK.auth.age";
-            generator = {
-              script = "secureboot-auth";
-              dependencies = {
-                inherit (config.age.secrets) secureboot-GUID secureboot-PK-key;
-                signingKey = config.age.secrets.secureboot-PK-key;
-              };
-              tags = securebootTags;
-            };
-          };
-
-          secureboot-noPK-auth = {
-            rekeyFile = cfg.pkiPath + "/keys/noPK/noPK.auth.age";
-            generator = {
-              dependencies = { inherit (config.age.secrets) secureboot-GUID secureboot-PK-key; };
-              script = "noPK";
-              tags = securebootTags;
-            };
-
-          };
-
-          secureboot-KEK-key = {
-            rekeyFile = cfg.pkiPath + "/keys/KEK/KEK.key.age";
-            generator = {
-              script = "secureboot-key";
-              tags = securebootTags ++ [ "secureboot-KEK-${hostname}-key" ];
-            };
-          };
-
-          secureboot-KEK-auth = {
-            rekeyFile = cfg.pkiPath + "/keys/KEK/KEK.auth.age";
-            generator = {
-              script = "secureboot-auth";
-              dependencies = {
-                inherit (config.age.secrets) secureboot-GUID secureboot-PK-key secureboot-KEK-key;
-                signingKey = config.age.secrets.secureboot-PK-key;
-              };
-              tags = securebootTags;
-            };
-          };
-
-          secureboot-db-key = {
-            rekeyFile = cfg.pkiPath + "/keys/db/db.key.age";
-            generator = {
-              script = "secureboot-key";
-              tags = securebootTags ++ [ "secureboot-db-${hostname}-key" ];
-            };
-          };
-
-          secureboot-db-auth = {
-            rekeyFile = cfg.pkiPath + "/keys/db/db.auth.age";
-            generator = {
-              script = "secureboot-auth";
-              dependencies = {
-                inherit (config.age.secrets) secureboot-GUID secureboot-KEK-key secureboot-db-key;
-                signingKey = config.age.secrets.secureboot-KEK-key;
-              };
-              tags = securebootTags;
-            };
-          };
-        };
+    boot.lanzaboote = {
+      enable = true;
+      pkiBundle = mkDefault "/var/lib/sbctl";
+      configurationLimit = mkIf lbCfg.measuredBoot.enable (mkDefault 4);
+      autoGenerateKeys.enable = mkDefault true;
+      autoEnrollKeys = {
+        enable = mkDefault true;
+        autoReboot = mkDefault true;
+        includeMicrosoftKeys = mkDefault true;
       };
-      # Nixos only
-      environment.systemPackages = with pkgs; [
-        sbctl
-        efitools
-        efivar
-      ];
-    })
-  ];
+      measuredBoot = {
+        enable = mkDefault true;
+        pcrs = mkDefault [
+          0
+          4
+          7
+        ];
+      };
+    };
+
+    environment.systemPackages = with pkgs; [
+      sbctl
+      efivar
+      tpm2-tss
+      cryptsetup
+      enrollTpmScript
+    ];
+  };
 }

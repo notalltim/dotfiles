@@ -1,0 +1,150 @@
+# NixOS Host Bootstrap Runbook
+
+This repository provides a declarative, flake-driven bootstrap pipeline for provisioning new NixOS hosts or reprovisioning existing ones with:
+
+- **`disko` + LUKS2 (`argon2id`) + Btrfs** (`@root`, `@nix`, optional `@swap`) and a single FAT32 `/boot` ESP (`config/nixos/disk.nix`)
+- **Lanzaboote** auto-generated & auto-enrolled UEFI Secure Boot (`autoGenerateKeys` + `autoEnrollKeys`) + **Measured Boot** (`systemd-pcrlock`, PCRs `0, 4, 7`) (`config/nixos/secureboot.nix`)
+- **TPM2 + PIN** daily disk unlock bound to the measured boot policy, plus a **standalone offline backup recovery key / password** (no YubiKey required to unlock LUKS if hardware fails)
+- **`hardware.facter` (`nixos-facter`)** declarative hardware reporting
+- **`agenix-rekey`** first-boot SSH host identity staging
+
+---
+
+## Prerequisites
+
+1. **UEFI Firmware Setup Mode:** Enter your target machine's BIOS/UEFI settings and **clear Secure Boot keys** (entering *Setup Mode*). Leave Secure Boot enabled or ready for key enrollment.
+2. **TPM 2.0:** Ensure TPM 2.0 (fTPM / PTT / discrete TPM) is enabled in BIOS.
+3. **YubiKey (for `agenix` host key decryption):** Have your master YubiKey handy if staging encrypted host secrets.
+
+---
+
+## Building the Custom USB Installer ISO
+
+Build the bootable installer ISO directly from this flake:
+
+```bash
+nix build .#installer-iso
+```
+
+Flash the resulting ISO under `result/iso/*.iso` to a USB drive (for example with `dd` or `caligula`):
+
+```bash
+sudo dd if=result/iso/*.iso of=/dev/sdX bs=4M status=progress conv=fsync
+```
+
+The custom ISO boots with:
+- Flakes enabled, NetworkManager (`nmtui` / `nmcli`), and OpenSSH listening with your SSH key pre-authorized for `root`
+- YubiKey PIV/FIDO2 (`pcscd` + `ccid` + `age-plugin-yubikey` + `age-plugin-fido2-hmac`)
+- `bootstrap`, `disko`, `nixos-facter`, `sbctl`, `tpm2-tools`, `cryptsetup`, and `rage` pre-installed
+
+---
+
+## Mode A: Bootstrap from an Existing NixOS Host (`--remote`)
+
+Works whether the target is booted into an **existing NixOS/Linux install** (`nixos-anywhere` uses `kexec`) or booted into the **custom USB installer ISO** (`nixos-anywhere` detects `VARIANT_ID=installer` and skips `kexec`):
+
+```bash
+# Reprovision an existing host (or install to a booted USB ISO)
+nix run .#bootstrap -- --remote root@<target-ip> <host>
+
+# Refresh hosts/<host>/facter.json from target hardware before installing
+nix run .#bootstrap -- --remote root@<target-ip> --refresh-facter <host>
+
+# Use a custom strong backup password instead of an auto-generated recovery key
+nix run .#bootstrap -- --remote root@<target-ip> --backup-password <host>
+```
+
+---
+
+## Mode B: Standalone Install Directly from USB Boot (`--local`)
+
+Boot the target host from the custom installer ISO, connect to the network (`nmtui` if on Wi-Fi), clone this repo, and run:
+
+```bash
+git clone <your-dotfiles-repo-url> ~/dotfiles
+sudo bootstrap --local --flake ~/dotfiles <host>
+```
+
+---
+
+## Onboarding a Brand-New Host
+
+1. Scaffold the host directory (for single-disk machines, `--disk` is optional because `config/nixos/facter.nix` auto-detects the sole non-USB internal disk from `facter.json`):
+   ```bash
+   nix run .#bootstrap -- --remote root@<target-ip> --new-host <newhost>
+   # Or specify explicit disk / user / desktop for multi-disk or custom hosts:
+   nix run .#bootstrap -- --remote root@<target-ip> --new-host --disk /dev/disk/by-id/<id> --user tgallion --desktop hyprland <newhost>
+   ```
+2. Register `<newhost> = { };` under `nixosHosts` in `hosts/default.nix`.
+3. Run `nix run .#bootstrap -- --remote root@<target-ip> --refresh-facter <newhost>` to capture `hosts/<newhost>/facter.json`, generate `agenix` bootstrap keys, partition, enroll the backup recovery key, and install.
+   *(If decrypting with a backup YubiKey instead of the default master identity, pass `--age-identity config/shared/secrets/identities/<key>.pub`.)*
+
+---
+
+## First-Boot Finalization (Secure Boot + Measured Boot + TPM2 PIN)
+
+Because PCR 4 and PCR 7 only reflect the real Secure Boot state *after* keys are enrolled and the signed UKI boots, first boot completes in two quick steps:
+
+1. **Boot 1 (Automatic Secure Boot Key Generation & Staging):**
+   - Unlock LUKS once with your temporary bootstrap passphrase.
+   - Lanzaboote's `generate-sb-keys.service` creates `/var/lib/sbctl`, `prepare-sb-auto-enroll.service` writes `{PK,KEK,db}.auth` to `/boot/loader/keys/auto/`, re-signs the ESP, and **automatically reboots**.
+2. **Boot 2 (Secure Boot Active -> Bind TPM2 + PIN):**
+   - `systemd-boot` automatically enrolls the Secure Boot keys into UEFI NVRAM and boots NixOS with **Secure Boot enabled**.
+   - Unlock LUKS once with your temporary bootstrap passphrase, log in, and run:
+     ```bash
+     sudo baseline-enroll-tpm --wipe-password
+     ```
+     *(Omit `--wipe-password` if you used `--backup-password` and want to keep your custom password slot as the backup key.)*
+   - Enter your existing bootstrap passphrase when prompted, then choose your **TPM2 PIN**.
+   - `baseline-enroll-tpm` verifies Secure Boot is active, refreshes `systemd-pcrlock` measurements, verifies your standalone backup recovery key is enrolled, binds TPM2 + PIN to `/var/lib/systemd/pcrlock.json`, and wipes the temporary bootstrap password slot.
+3. **Boot 3+ (Normal Daily Use):**
+   - Enter only your **TPM2 PIN** at boot.
+   - If hardware or TPM state ever fails, unlock with the standalone recovery key stored in your offline vault.
+
+---
+
+## Migrating an Existing Host (`aurora` / `corona`) Before Reprovisioning
+
+When you are ready to wipe and reprovision `aurora` or `corona` with `disko` + LUKS2 + Lanzaboote:
+
+1. Replace the static `fileSystems` / `swapDevices` (and `boot.initrd.luks.devices` on `corona`) in `hosts/<host>/config.nix` (and `hosts/corona/hardware.nix`) with:
+   ```nix
+   baseline = {
+     disk = {
+       enable = true;
+       # device is auto-detected from facter.json on single-disk hosts
+       # swapSize = "16G"; # optional
+     };
+     secureboot.enable = true;
+   };
+   # Optional Lanzaboote overrides go directly on boot.lanzaboote.*:
+   # boot.lanzaboote.autoEnrollKeys.includeFirmwareBuiltinKeys = true; # recommended on laptops like corona
+   ```
+2. Remove manual `boot.loader.systemd-boot.enable = true;` (Lanzaboote replaces it).
+3. Run `nix fmt && nix flake check`, then provision using Mode A or Mode B above.
+
+---
+
+## Automated Verification (NixOS VM Tests)
+
+Run all end-to-end QEMU VM tests (each verifies OVMF Secure Boot auto-enrollment, `systemd-pcrlock` measured boot, staged host keys, TPM2 + PIN unlock, and dead-TPM standalone backup unlock):
+
+```bash
+# Mode A: Standalone USB boot (bootstrap --local + recovery key)
+nix build -L .#checks.x86_64-linux.bootstrap-local
+
+# Mode B1: Remote from existing NixOS -> booted USB ISO (nixos-anywhere skips kexec)
+nix build -L .#checks.x86_64-linux.bootstrap-remote-usb
+
+# Mode B2: Remote from existing NixOS -> running NixOS install (nixos-anywhere with kexec)
+nix build -L .#checks.x86_64-linux.bootstrap-remote-nixos
+
+# Mode C: Custom offline backup password (--backup-password)
+nix build -L .#checks.x86_64-linux.bootstrap-backup-password
+
+# CLI coverage: --new-host, flake nix eval introspection, nixos-facter, rage/agenix staging, safety guards, baseline-enroll-tpm
+nix build -L .#checks.x86_64-linux.bootstrap-cli-coverage
+
+# Real bootable .iso CD-ROM boot under UEFI OVMF + built-in remote reboot
+nix build -L .#checks.x86_64-linux.installer-iso-boot
+```

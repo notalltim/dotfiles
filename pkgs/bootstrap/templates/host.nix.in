@@ -1,0 +1,12 @@
+{
+  baseline = {
+    hostNames = [ "@HOST@" ];
+    hosts.@HOST@ = {
+      platform = "nixos";
+      users.@USER@.userPubkey = ./@USER@.pub;
+      hostPubkey = ./@HOST@.pub;
+      desktopEnvironment = "@DESKTOP@";
+      hostPath = ./.;
+    };
+  };
+}
