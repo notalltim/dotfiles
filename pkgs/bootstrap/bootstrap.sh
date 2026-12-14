@@ -503,7 +503,7 @@ capture_facter() {
   if [ "$REFRESH_FACTER" -eq 0 ] && [ -f "$HOST_DIR/facter.json" ]; then
     return
   fi
-  if [ "$REFRESH_FACTER" -eq 0 ] && ! grep -q "facter.json" "$HOST_DIR"/*.nix 2>/dev/null; then
+  if [ "$REFRESH_FACTER" -eq 0 ] && [ ! -d "$HOST_DIR" ]; then
     return
   fi
 

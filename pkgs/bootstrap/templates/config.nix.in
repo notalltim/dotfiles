@@ -9,11 +9,6 @@ let
 in
 {
   config = mkIf (host == "@HOST@") {
-    hardware.facter = {
-      enable = true;
-      reportPath = ./facter.json;
-    };
-
     baseline = {
       disk = {
         enable = true;@DISK_DEVICE_LINE@

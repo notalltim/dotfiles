@@ -82,7 +82,7 @@ sudo bootstrap --local --flake ~/dotfiles <host>
 
 ## Onboarding a Brand-New Host
 
-1. Scaffold the host directory (auto-discovered via `import-tree` using `hosts/<newhost>/flake-module.nix` — no manual registration needed; for single-disk machines, `--disk` is optional because `config/nixos/facter.nix` auto-detects the sole non-USB internal disk from `facter.json`):
+1. Scaffold the host directory (auto-discovered via `import-tree` using `hosts/<newhost>/flake-module.nix` — no manual registration or `hardware.nix` needed; `config/nixos/facter/` auto-wires `hosts/<newhost>/facter.json` and derives GPUs/PRIME, laptop power, Thunderbolt, NVMe, and single-disk `baseline.disk.device`):
    ```bash
    nix run .#bootstrap -- --remote root@<target-ip> --new-host <newhost>
    # Or specify explicit disk / user / desktop for multi-disk or custom hosts:

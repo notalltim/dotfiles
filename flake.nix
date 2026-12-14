@@ -71,8 +71,6 @@
       url = "github:nix-community/lanzaboote/v1.2.0";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    # Hardware specific modules
-    nixos-hardware.url = "github:NixOS/nixos-hardware";
     # Configure flakes through modules
     flake-parts = {
       url = "github:hercules-ci/flake-parts";

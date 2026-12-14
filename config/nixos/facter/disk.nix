@@ -1,4 +1,9 @@
-{ config, lib, ... }:
+{
+  config,
+  lib,
+  options,
+  ...
+}:
 let
   inherit (lib)
     any
@@ -9,6 +14,7 @@ let
     mkMerge
     mkOption
     optional
+    optionalAttrs
     ;
   inherit (lib.types) listOf str;
 
@@ -71,12 +77,11 @@ in
   };
 
   config = mkIf config.hardware.facter.enable (mkMerge [
-    (mkIf config.hardware.facter.detected.graphics.amd.enable {
-      hardware.amdgpu.initrd.enable = mkDefault true;
-    })
     (mkIf hasNVMe { services.fstrim.enable = mkDefault true; })
-    (mkIf (builtins.length internalDisks == 1) {
-      baseline.disk.device = mkDefault (builtins.head internalDisks);
-    })
+    (optionalAttrs (options.baseline ? disk) (
+      mkIf (builtins.length internalDisks == 1) {
+        baseline.disk.device = mkDefault (builtins.head internalDisks);
+      }
+    ))
   ]);
 }

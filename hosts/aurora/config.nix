@@ -10,14 +10,6 @@ let
 in
 {
   config = mkIf (host == "aurora") {
-    # Hardware
-    hardware.facter.reportPath = ./facter.json;
-    hardware.facter.enable = true;
-
-    # TODO(tgallion): Add this to facter
-    hardware.keyboard.qmk.enable = true;
-    boot.kernelModules = [ "nct6687d" ];
-    boot.extraModulePackages = with config.boot.kernelPackages; [ nct6687d ];
     # TODO: add this to a module
     power.ups = {
       enable = true;
@@ -79,10 +71,7 @@ in
     programs.zoom-us.enable = true;
 
     # $ nix search wget
-    environment.systemPackages = with pkgs; [
-      git
-      nvtopPackages.amd
-    ];
+    environment.systemPackages = with pkgs; [ git ];
 
     # common home-manager options
     baseline.homeCommon = {

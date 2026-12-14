@@ -14,9 +14,6 @@ let
 in
 {
   config = mkIf (host == "corona") {
-    # Hardware
-    hardware.facter.reportPath = ./facter.json;
-    hardware.facter.enable = true;
     # Modules
     baseline = {
       disk.enable = true;
@@ -74,15 +71,7 @@ in
     };
     # Bootloader.
     boot.loader.efi.canTouchEfiVariables = true;
-    boot.lanzaboote = {
-      autoEnrollKeys.includeFirmwareBuiltinKeys = true;
-      # Dell XPS 15 9570 TPM 2.0 does not implement TPM2_CC_PolicyAuthorizeNV
-      # required by systemd-pcrlock; baseline-enroll-tpm falls back to --tpm2-pcrs=0+7.
-      measuredBoot.enable = false;
-    };
-
-    # Automatically update the timezone based on location
-    services.automatic-timezoned.enable = true;
+    boot.lanzaboote.autoEnrollKeys.includeFirmwareBuiltinKeys = true;
 
     # Configure keymap in X11
     services.xserver.xkb = {
@@ -101,10 +90,7 @@ in
 
     # List packages installed in system profile. To search, run:
     # $ nix search wget
-    environment.systemPackages = with pkgs; [
-      git
-      nvtopPackages.full
-    ];
+    environment.systemPackages = with pkgs; [ git ];
 
     # This value determines the NixOS release from which the default
     # settings for stateful data, like file locations and database versions

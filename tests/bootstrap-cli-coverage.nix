@@ -5,13 +5,13 @@ let
 
   # Minimal repo slice exposed to the offline test flake inside the VM so
   # `bootstrap --flake` executes the real nix eval introspection against our
-  # actual config/nixos/{disk,secureboot,facter}.nix and config/shared/* modules,
+  # actual config/nixos/{disk.nix,secureboot.nix,facter/} and config/shared/* modules,
   # plus the committed test-only age fixtures.
   repoConfigSlice = pkgs.runCommand "repo-config-slice" { } ''
     mkdir -p $out/config/nixos $out/config/shared $out/tests
     cp ${../config/nixos/disk.nix} $out/config/nixos/disk.nix
     cp ${../config/nixos/secureboot.nix} $out/config/nixos/secureboot.nix
-    cp ${../config/nixos/facter.nix} $out/config/nixos/facter.nix
+    cp -r ${../config/nixos/facter} $out/config/nixos/facter
     cp ${../config/shared/hostspec.nix} $out/config/shared/hostspec.nix
     cp ${../config/shared/userspec.nix} $out/config/shared/userspec.nix
     cp ${../config/shared/lib.nix} $out/config/shared/lib.nix
@@ -246,7 +246,7 @@ pkgs.testers.runNixOSTest {
               (import "''${repoConfig}/config/shared/userspec.nix")
               (import "''${repoConfig}/config/nixos/disk.nix")
               (import "''${repoConfig}/config/nixos/secureboot.nix")
-              (import "''${repoConfig}/config/nixos/facter.nix")
+              (import "''${repoConfig}/config/nixos/facter")
               { _module.args.repoConfig = repoConfig; }
               ./hosts/testbox/config.nix
             ];
@@ -260,10 +260,6 @@ pkgs.testers.runNixOSTest {
           f"""cat > /tmp/real-flake/hosts/testbox/config.nix <<'EOF'
       {{ baselineLib, repoConfig, ... }}:
       {{
-        hardware.facter = {{
-          enable = true;
-          reportPath = ./facter.json;
-        }};
         baseline = {{
           users.alice = {{
             username = "alice";
@@ -355,7 +351,7 @@ pkgs.testers.runNixOSTest {
           "let eval = import ${inputs.nixpkgs.outPath}/nixos/lib/eval-config.nix { system = \"x86_64-linux\"; modules = ["
           " (import ${inputs.disko.outPath}/module.nix)"
           " ${repoConfigSlice}/config/nixos/disk.nix"
-          " ${repoConfigSlice}/config/nixos/facter.nix"
+          " ${repoConfigSlice}/config/nixos/facter"
           " { hardware.facter = { enable = true; reportPath = /tmp/facter-single.json; }; baseline.disk.enable = true; system.stateVersion = \"25.05\"; }"
           "]; }; in eval.config.baseline.disk.device'"
         ).strip()
@@ -366,13 +362,68 @@ pkgs.testers.runNixOSTest {
           "let eval = import ${inputs.nixpkgs.outPath}/nixos/lib/eval-config.nix { system = \"x86_64-linux\"; modules = ["
           " (import ${inputs.disko.outPath}/module.nix)"
           " ${repoConfigSlice}/config/nixos/disk.nix"
-          " ${repoConfigSlice}/config/nixos/facter.nix"
+          " ${repoConfigSlice}/config/nixos/facter"
           " { hardware.facter = { enable = true; reportPath = /tmp/facter-multi.json; }; baseline.disk.enable = true; system.stateVersion = \"25.05\"; }"
           "]; }; in eval.config.disko.devices.disk.main.device' 2>&1"
         )
         assert "ambiguous" in multi_err and "/dev/disk/by-id/nvme-A" in multi_err and "/dev/disk/by-id/nvme-B" in multi_err, (
           f"Expected multi-disk ambiguity error listing detected disks, got: {multi_err}"
         )
+
+        # Verify facter/ hardware derivation (hybrid Intel+NVIDIA PRIME bus IDs,
+        # Pascal open=false, battery-saver specialisation, laptop power/bolt/qmk,
+        # and SMBIOS quirks).
+        runner.succeed(
+          """cat > /tmp/facter-laptop.json <<'EOF'
+      {
+        "version": 1,
+        "system": "x86_64-linux",
+        "virtualisation": "none",
+        "smbios": {
+          "system": { "manufacturer": "Dell Inc.", "product": "XPS 15 9570" },
+          "chassis": [{ "chassis_type": { "name": "Notebook" } }]
+        },
+        "hardware": {
+          "cpu": [{ "vendor_name": "GenuineIntel", "family": 6, "model": 158 }],
+          "graphics_card": [
+            { "vendor": { "value": 4318 }, "device": { "value": 7308 }, "sysfs_bus_id": "0000:01:00.0" },
+            { "vendor": { "value": 32902 }, "device": { "value": 16027 }, "sysfs_bus_id": "0000:00:02.0" }
+          ],
+          "pci": [{ "driver": "thunderbolt" }],
+          "keyboard": [{ "vendor": { "hex": "3434" }, "model": "Keychron Q1" }]
+        }
+      }
+      EOF"""
+        )
+        hw_json = runner.succeed(
+          "nix eval --json --impure --expr '"
+          "let eval = import ${inputs.nixpkgs.outPath}/nixos/lib/eval-config.nix { system = \"x86_64-linux\"; modules = ["
+          " (import ${inputs.disko.outPath}/module.nix)"
+          " (import ${inputs.lanzaboote.outPath}/nix/modules/lanzaboote.nix)"
+          " ${repoConfigSlice}/config/nixos/disk.nix"
+          " ${repoConfigSlice}/config/nixos/secureboot.nix"
+          " ${repoConfigSlice}/config/nixos/facter"
+          " { hardware.facter = { enable = true; reportPath = /tmp/facter-laptop.json; }; baseline.secureboot.enable = true; system.stateVersion = \"25.05\"; }"
+          "]; }; c = eval.config; in {"
+          " intelBus = c.hardware.nvidia.prime.intelBusId;"
+          " nvidiaBus = c.hardware.nvidia.prime.nvidiaBusId;"
+          " offload = c.hardware.nvidia.prime.offload.enable;"
+          " nvOpen = c.hardware.nvidia.open;"
+          " specs = builtins.attrNames c.specialisation;"
+          " bolt = c.services.hardware.bolt.enable;"
+          " tlp = c.services.tlp.enable;"
+          " thermald = c.services.thermald.enable;"
+          " qmk = c.hardware.keyboard.qmk.enable;"
+          " measuredBoot = c.boot.lanzaboote.measuredBoot.enable;"
+          " params = c.boot.kernelParams;"
+          "}'"
+        )
+        hw = json.loads(hw_json)
+        assert hw["intelBus"] == "PCI:0:2:0" and hw["nvidiaBus"] == "PCI:1:0:0", f"Unexpected PRIME bus IDs: {hw}"
+        assert hw["offload"] is True and hw["nvOpen"] is False, f"Unexpected NVIDIA config: {hw}"
+        assert "battery-saver" in hw["specs"], f"Expected battery-saver specialisation: {hw}"
+        assert hw["bolt"] and hw["tlp"] and hw["thermald"] and hw["qmk"], f"Unexpected peripheral flags: {hw}"
+        assert hw["measuredBoot"] is False and "acpi_rev_override" in hw["params"] and "mem_sleep_default=deep" in hw["params"] and "i915.enable_guc=2" in hw["params"], f"Unexpected quirks/params: {hw}"
 
         # Run bootstrap with --flake (triggers nixos-facter -> git add -> nix eval --json
         # -> rage decryption of host + alice keys -> interactive auto-generated passphrase

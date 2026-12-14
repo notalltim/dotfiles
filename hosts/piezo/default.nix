@@ -1,6 +1,4 @@
 { config, lib, ... }: {
-  imports = [ ./hardware.nix ];
-
   baseline = {
     disk = {
       enable = true;
