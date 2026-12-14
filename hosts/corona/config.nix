@@ -14,14 +14,17 @@ let
 in
 {
   config = mkIf (host == "corona") {
+    # Hardware
+    hardware.facter.reportPath = ./facter.json;
+    hardware.facter.enable = true;
     # Modules
     baseline = {
+      disk.enable = true;
       audio.enable = true;
       displays.enable = true;
       stylix.enable = true;
       networking.enable = true;
-      # Disabled until corona is reprovisioned with baseline.disk + Lanzaboote
-      secureboot.enable = false;
+      secureboot.enable = true;
       homeCommon = {
         programs.firefox.package = GPUOffloadApp pkgs.firefox "firefox";
         services.kanshi = {
@@ -70,9 +73,13 @@ in
       };
     };
     # Bootloader.
-    boot.loader.systemd-boot.enable = true;
     boot.loader.efi.canTouchEfiVariables = true;
-    boot.lanzaboote.autoEnrollKeys.includeFirmwareBuiltinKeys = true;
+    boot.lanzaboote = {
+      autoEnrollKeys.includeFirmwareBuiltinKeys = true;
+      # Dell XPS 15 9570 TPM 2.0 does not implement TPM2_CC_PolicyAuthorizeNV
+      # required by systemd-pcrlock; baseline-enroll-tpm falls back to --tpm2-pcrs=0+7.
+      measuredBoot.enable = false;
+    };
 
     # Automatically update the timezone based on location
     services.automatic-timezoned.enable = true;

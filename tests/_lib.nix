@@ -91,9 +91,12 @@ let
           hostName = "kexec-installer";
           useDHCP = false;
           firewall.enable = false;
+          # Deliberately assign a DIFFERENT IPv4 address than existing_nixos (192.168.1.2)
+          # to simulate a DHCP IPv4 lease change across kexec and prove bootstrap's
+          # automatic EUI-64 fe80:: link-local pinning survives it seamlessly.
           interfaces.eth1.ipv4.addresses = [
             {
-              address = "192.168.1.2";
+              address = "192.168.1.99";
               prefixLength = 24;
             }
           ];

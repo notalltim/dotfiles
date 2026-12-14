@@ -14,7 +14,10 @@ in
   networking = {
     hostName = "nixos-bootstrap";
     wireless.enable = lib.mkForce false;
-    networkmanager.enable = lib.mkDefault true;
+    networkmanager = {
+      enable = lib.mkDefault true;
+      connectionConfig."ipv6.addr-gen-mode" = "eui64";
+    };
   };
 
   nix.settings.experimental-features = [
@@ -75,9 +78,9 @@ in
 
     === Dotfiles Bootstrap ISO ===
     Wi-Fi:   nmtui   (or nmcli dev wifi connect <SSID> --ask)
-    IPs:     ip -4 -brief addr
+    IPs:     ip -brief addr
     Remote:  From another NixOS host:
-               nix run .#bootstrap -- --remote root@<IP> <host>
+               nix run .#bootstrap -- --remote root@<IP-or-fe80::...%iface> <host>
     Local:   Clone dotfiles repo on this ISO, then:
                sudo bootstrap --local --flake /path/to/dotfiles <host>
     ==============================

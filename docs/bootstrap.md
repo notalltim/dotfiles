@@ -15,6 +15,14 @@ This repository provides a declarative, flake-driven bootstrap pipeline for prov
 1. **UEFI Firmware Setup Mode:** Enter your target machine's BIOS/UEFI settings and **clear Secure Boot keys** (entering *Setup Mode*). Leave Secure Boot enabled or ready for key enrollment.
 2. **TPM 2.0:** Ensure TPM 2.0 (fTPM / PTT / discrete TPM) is enabled in BIOS.
 3. **YubiKey (for `agenix` host key decryption):** Have your master YubiKey handy if staging encrypted host secrets.
+4. **Declarative User Login Password (optional, recommended):** To give your user account a login password automatically on Boot 1 (without being prompted during bootstrap), store a `mkpasswd -m yescrypt` hash encrypted with `agenix`:
+   ```bash
+   mkpasswd -m yescrypt | rage -e -R <(cat config/shared/secrets/identities/*.pub) -o users/tgallion/secrets/password.age
+   # Or interactively with agenix-rekey:
+   agenix edit users/tgallion/secrets/password.age   # paste output of `mkpasswd -m yescrypt`
+   git add users/tgallion/secrets/password.age && agenix rekey
+   ```
+   *(If `users/<user>/secrets/password.age` does not exist yet, `bootstrap` will prompt to set an initial login password via `chpasswd` before rebooting, and `users/tgallion/id_ed25519.pub` is always authorized for SSH.)*
 
 ---
 
@@ -41,11 +49,15 @@ The custom ISO boots with:
 
 ## Mode A: Bootstrap from an Existing NixOS Host (`--remote`)
 
-Works whether the target is booted into an **existing NixOS/Linux install** (`nixos-anywhere` uses `kexec`) or booted into the **custom USB installer ISO** (`nixos-anywhere` detects `VARIANT_ID=installer` and skips `kexec`):
+Works whether the target is booted into an **existing NixOS/Linux install** (`nixos-anywhere` uses `kexec`) or booted into the **custom USB installer ISO** (`nixos-anywhere` detects `VARIANT_ID=installer` and skips `kexec`).
+
+On a local Ethernet LAN, `bootstrap` automatically:
+- Discovers the target NIC's MAC address and pins its deterministic EUI-64 IPv6 link-local address (`fe80::...%<iface>`) before `kexec`, so the session survives DHCP IPv4 lease changes across `kexec` seamlessly. You can also pass an IPv6 link-local address directly (`root@fe80::...%<iface>`).
+- Copies closures directly from the controller's local `/nix/store` (`--no-substitute-on-destination`) so the target doesn't re-download packages or get throttled by upstream caches. Pass `--substitute-on-destination` if deploying to a remote WAN/cloud host, or `--copy-from <store-uri>` to pull from another store (works in both `--remote` and `--local` modes).
 
 ```bash
 # Reprovision an existing host (or install to a booted USB ISO)
-nix run .#bootstrap -- --remote root@<target-ip> <host>
+nix run .#bootstrap -- --remote root@<target-ip-or-fe80::...%iface> <host>
 
 # Refresh hosts/<host>/facter.json from target hardware before installing
 nix run .#bootstrap -- --remote root@<target-ip> --refresh-facter <host>

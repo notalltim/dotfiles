@@ -7,7 +7,11 @@
   coreutils,
   cryptsetup,
   disko,
+  gawk,
   git,
+  glibc,
+  gnugrep,
+  iproute2,
   jq,
   nix,
   nixos-anywhere,
@@ -28,7 +32,11 @@ writeShellApplication {
     coreutils
     cryptsetup
     disko
+    gawk
     git
+    glibc.bin
+    gnugrep
+    iproute2
     jq
     nix
     nixos-anywhere

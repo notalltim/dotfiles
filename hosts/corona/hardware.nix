@@ -19,24 +19,24 @@
   boot.kernelModules = [ "kvm-intel" ];
   boot.extraModulePackages = [ ];
 
-  fileSystems."/" = {
-    device = "/dev/disk/by-uuid/ef01f7d5-4fbb-4698-b52b-65e98fb72b88";
-    fsType = "ext4";
-  };
+  # fileSystems."/" = {
+  #   device = "/dev/disk/by-uuid/ef01f7d5-4fbb-4698-b52b-65e98fb72b88";
+  #   fsType = "ext4";
+  # };
+  #
+  # boot.initrd.luks.devices."luks-2c41da10-8602-47c2-971d-62b811339cd5".device =
+  #   "/dev/disk/by-uuid/2c41da10-8602-47c2-971d-62b811339cd5";
+  #
+  # fileSystems."/boot" = {
+  #   device = "/dev/disk/by-uuid/CB5B-90F7";
+  #   fsType = "vfat";
+  #   options = [
+  #     "fmask=0022"
+  #     "dmask=0022"
+  #   ];
+  # };
 
-  boot.initrd.luks.devices."luks-2c41da10-8602-47c2-971d-62b811339cd5".device =
-    "/dev/disk/by-uuid/2c41da10-8602-47c2-971d-62b811339cd5";
-
-  fileSystems."/boot" = {
-    device = "/dev/disk/by-uuid/CB5B-90F7";
-    fsType = "vfat";
-    options = [
-      "fmask=0022"
-      "dmask=0022"
-    ];
-  };
-
-  swapDevices = [ ];
+  # swapDevices = [ ];
   services.xserver.videoDrivers = lib.mkDefault [
     "modesetting" # example for Intel iGPU; use "amdgpu" here instead if your iGPU is AMD
   ];

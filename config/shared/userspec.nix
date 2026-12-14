@@ -41,6 +41,15 @@ let
         type = path;
         default = ./secrets/identities/yubikey-3314879-piv.pub;
       };
+
+      passwordFile = mkOption {
+        type = nullOr path;
+        default = null;
+        description = ''
+          Optional path to an agenix-rekey .age secret containing a mkpasswd
+          password hash for this user's NixOS login password.
+        '';
+      };
     };
   };
   # User specific host specific options

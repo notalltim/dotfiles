@@ -1,4 +1,4 @@
-{ ... }: {
+{ config, lib, ... }: {
   imports = [ ./hardware.nix ];
 
   baseline = {
@@ -13,7 +13,7 @@
   users.users.tgallion = {
     isNormalUser = true;
     extraGroups = [ "wheel" ]; # Enable ‘sudo’ for the user.
-    initialPassword = "test";
+    initialPassword = lib.mkIf (config.baseline.users.tgallion.passwordFile == null) "test";
   };
   boot.loader.timeout = 3;
   programs.fish.enable = true;

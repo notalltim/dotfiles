@@ -136,7 +136,7 @@ pkgs.testers.runNixOSTest {
           "chmod 600 /tmp/stage/etc/ssh/ssh_target_ed25519_key"
         )
 
-        controller.succeed(
+        out = controller.succeed(
           "bootstrap --remote root@192.168.1.2 "
           "--ssh-identity /tmp/ssh.key "
           "--kexec ${testLib.kexecTarball} "
@@ -149,16 +149,25 @@ pkgs.testers.runNixOSTest {
           "--yes "
           "target"
         )
+        print(out)
+        assert "Pinned stable IPv6 link-local target: fe80::" in out, (
+          f"Expected bootstrap to pin EUI-64 fe80:: link-local before kexec:\n{out}"
+        )
 
-        # Verify kexec actually ran (different boot_id + now inside kexec installer!)
+        # Verify kexec actually ran AND changed IPv4 (192.168.1.2 -> 192.168.1.99),
+        # proving bootstrap survived the IPv4 change over IPv6 link-local!
+        controller.fail(
+          "ssh -i /tmp/ssh.key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
+          "-o ConnectTimeout=2 root@192.168.1.2 true"
+        )
         boot_id_after = controller.succeed(
           "ssh -i /tmp/ssh.key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
-          "root@192.168.1.2 cat /proc/sys/kernel/random/boot_id"
+          "root@192.168.1.99 cat /proc/sys/kernel/random/boot_id"
         ).strip()
         assert boot_id_before != boot_id_after, "Expected nixos-anywhere to kexec into new kernel!"
         controller.succeed(
           "ssh -i /tmp/ssh.key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
-          "root@192.168.1.2 grep -q 'VARIANT_ID=installer' /etc/os-release"
+          "root@192.168.1.99 grep -q 'VARIANT_ID=installer' /etc/os-release"
         )
 
         recovery_key = controller.succeed("cat /tmp/recovery.key").strip()
@@ -167,7 +176,7 @@ pkgs.testers.runNixOSTest {
         # Cleanly unmount & close LUKS over SSH, then stop the kexec'd VM before handing disk to target VM
         controller.succeed(
           "ssh -i /tmp/ssh.key -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null "
-          "root@192.168.1.2 'umount -R /mnt && cryptsetup close cryptroot && sync'"
+          "root@192.168.1.99 'umount -R /mnt && cryptsetup close cryptroot && sync'"
         )
         existing_nixos.crash()
         controller.shutdown()

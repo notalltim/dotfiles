@@ -3,8 +3,10 @@ _: {
     users.tgallion = {
       username = "tgallion";
       fullName = "Timothy Gallion";
+      passwordFile = if builtins.pathExists ./secrets/password.age then ./secrets/password.age else null;
     };
     userModule = {
+      openssh.authorizedKeys.keyFiles = [ ./id_ed25519.pub ];
 
       fingerprints =
         map
