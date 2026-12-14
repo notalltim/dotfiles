@@ -19,13 +19,14 @@ in
     default = true;
   };
   config = mkIf cfg.enable {
-    # Used for enrolling keys and editing
+    # Used for enrolling keys, editing, and rotating secrets
     home.packages = with pkgs; [
       rage
       agenix-rekey
       age-plugin-fido2-hmac
       age-plugin-yubikey
       pinentry-qt
+      rotate-secrets
     ];
 
     services.yubikey-touch-detector = {
@@ -59,7 +60,15 @@ in
         rekeyFile = host.hostPath + "/${user.username}.age";
         generator = {
           script = "hostkey";
-          tags = [ "bootstrap-${host.hostname}" ];
+          tags = [
+            "bootstrap-${host.hostname}"
+            "host-deploy"
+          ];
+        };
+        rotation = {
+          companionFiles = [ (host.hostPath + "/${user.username}.pub") ];
+          deployPath = "${config.home.homeDirectory}/.ssh/id_${host.hostname}";
+          deployOwner = "${config.home.username}:users";
         };
       };
     };

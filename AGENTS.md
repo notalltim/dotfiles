@@ -84,7 +84,8 @@ Personal NixOS and Home Manager dotfiles managed as a **Nix Flake** using **`fla
 ### Secrets (`agenix` / `agenix-rekey`)
 - Never commit unencrypted real secrets, private keys, or API tokens (the only committed plaintext age key is the test-only key under `tests/fixtures/` used by offline VM tests).
 - Store encrypted `.age` files under `users/<user>/secrets/` or `hosts/<host>/` (and public `.pub` keys alongside them).
-- Master YubiKey identities and `hostkey` generators are defined in `config/shared/secrets/default.nix`.
+- Master YubiKey identities are defined in `config/shared/secrets/default.nix`, and reusable secret generators (`hostkey`, `password`, `ssh-key`, `github-token`, `gitlab-token`, `cachix-token`, `codeium-apikey`) live in `config/shared/secrets/generators.nix`.
+- Rotate secrets via `nix run .#rotate-secrets -- status|auto|tokens|github|gitlab|cachix|codeium|password|ssh|hostkey` (wraps `agenix generate` + automatic derived-secret cascade + `agenix rekey` with backup/rollback safety).
 
 ### Formatting & Static Analysis
 - All Nix files must pass `treefmt-nix` checks configured in `flake.nix`:

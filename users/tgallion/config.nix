@@ -46,15 +46,40 @@ mkIf (user.name == "tgallion") {
     cachix-authtoken = {
       intermediary = true;
       rekeyFile = ./secrets/cachix-authtoken.age;
+      generator = {
+        script = "cachix-token";
+        tags = [
+          "tokens"
+          "cachix"
+          "interactive"
+        ];
+      };
     };
     github-token = {
       intermediary = true;
       rekeyFile = ./secrets/github-token.age;
+      generator = {
+        script = "github-token";
+        tags = [
+          "tokens"
+          "github"
+          "interactive"
+        ];
+      };
     };
     gitlab-token = {
       intermediary = true;
       rekeyFile = ./secrets/gitlab-token.age;
+      generator = {
+        script = "gitlab-token";
+        tags = [
+          "tokens"
+          "gitlab"
+        ];
+      };
+      rotation.passPreviousFile = true;
     };
+    ssh-key.rotation.companionFiles = [ ./id_ed25519.pub ];
   };
 
   # Common config expressed as basic modules

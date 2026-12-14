@@ -62,6 +62,7 @@ in
         owner = "root";
         group = "root";
         mode = "644";
+        rotation.group = "fingerprints";
       }) fingerprints;
     };
 }

@@ -25,7 +25,14 @@ in
       rekeyFile = host.hostPath + "/${host.hostname}.age";
       generator = {
         script = "hostkey";
-        tags = [ "bootstrap-${host.hostname}" ];
+        tags = [
+          "bootstrap-${host.hostname}"
+          "host-deploy"
+        ];
+      };
+      rotation = {
+        companionFiles = [ (host.hostPath + "/${host.hostname}.pub") ];
+        deployPath = "${persistPrefix}/etc/ssh/ssh_${host.hostname}_ed25519_key";
       };
     };
   };

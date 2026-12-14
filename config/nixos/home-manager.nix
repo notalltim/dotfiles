@@ -41,7 +41,16 @@ in
   age.secrets = concatMapAttrs (
     name: user:
     optionalAttrs (user.baseline.user.passwordFile != null) {
-      "user-password-${name}".rekeyFile = user.baseline.user.passwordFile;
+      "user-password-${name}" = {
+        rekeyFile = user.baseline.user.passwordFile;
+        generator = {
+          script = "password";
+          tags = [
+            "password"
+            "interactive"
+          ];
+        };
+      };
     }
   ) config.home-manager.users;
   users.users = mapAttrs (

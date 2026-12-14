@@ -23,6 +23,14 @@ in
     age.secrets.codeium-apikey = mkIf (cfg.codeium.apikey != null) {
       rekeyFile = cfg.codeium.apikey;
       path = "${config.xdg.cacheHome}/nvim/codeium/config.json";
+      generator = {
+        script = "codeium-apikey";
+        tags = [
+          "tokens"
+          "codeium"
+          "interactive"
+        ];
+      };
     };
 
     baseline.claudecode-nvim.enable = mkDefault true;

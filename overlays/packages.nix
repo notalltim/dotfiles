@@ -9,6 +9,7 @@ inputs: final: _prev: {
   bootstrap = final.callPackage ../pkgs/bootstrap {
     disko = inputs.disko.packages.${final.stdenv.hostPlatform.system}.disko;
   };
+  rotate-secrets = final.callPackage ../pkgs/rotate-secrets { };
   inherit (inputs.calibre-plugins.packages.${final.stdenv.hostPlatform.system})
     acsm-calibre-plugin
     dedrm-plugin

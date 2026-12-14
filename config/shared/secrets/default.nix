@@ -7,17 +7,17 @@
   ...
 }:
 let
-  inherit (lib) mkOption escapeShellArg removeSuffix;
+  inherit (lib) mkOption;
   inherit (lib.types) nullOr path str;
   inherit (baselineLib) mkPathReproducible;
-  target =
-    let
-      isNixosConfiguration = config ? networking.hostName;
-    in
-    if isNixosConfiguration then config.networking.hostName else config.home.username;
   cfg = config.baseline.secrets;
 in
 {
+  imports = [
+    ./generators.nix
+    ./rotation.nix
+  ];
+
   options.baseline.secrets = {
     hostPubkey = mkOption {
       type = nullOr options.age.rekey.hostPubkey.type;
@@ -72,21 +72,6 @@ in
           age-plugin-yubikey
         ];
       };
-
-      generators.hostkey =
-        {
-          file,
-          pkgs,
-          name,
-          ...
-        }:
-        ''
-          privkey=$( (exec 3>&1; ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C ${escapeShellArg "${target}:${name}"}  -f /proc/self/fd/3 <<<y >/dev/null 2>&1; true) )
-            # Derive public key from private key
-            echo "$privkey" | (exec 3<&0; ssh-keygen -f /proc/self/fd/3 -y) >${escapeShellArg (removeSuffix ".age" file)}.pub
-            # Only output private key for this secret
-            echo "$privkey"
-        '';
     };
     nix.settings.extra-sandbox-paths = [ "${config.age.rekey.cacheDir}" ];
   };

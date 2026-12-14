@@ -190,14 +190,15 @@ in
           tags = [
             "nix"
             "netrc"
+            "derived"
           ];
           script =
-            { decrypt, ... }:
+            { decrypt, deps, ... }:
             builtins.concatStringsSep "\n" (
-              map (
-                key:
-                "printf 'machine ${key.url} login ${key.user} password %s\n' $(${decrypt} ${escapeShellArg key.secret.rekeyFile})"
-              ) cfg.netrc.logins
+              zipListsWith (
+                secret: key:
+                "printf 'machine ${key.url} login ${key.user} password %s\\n' \"$(${decrypt} ${escapeShellArg secret.file})\""
+              ) deps cfg.netrc.logins
             );
         };
       };
@@ -209,6 +210,7 @@ in
           tags = [
             "nix"
             "nix-access-tokens"
+            "derived"
           ];
           dependencies = map (val: val.secret) cfg.access-tokens.tokens;
           script =
@@ -221,7 +223,7 @@ in
                 secret: meta:
                 "printf '${meta.url}=${
                   optionalString (meta.tokenType != null) (meta.tokenType + ":")
-                }%s ' $(${decrypt} ${escapeShellArg secret.file})"
+                }%s ' \"$(${decrypt} ${escapeShellArg secret.file})\""
               ) deps cfg.access-tokens.tokens
             ));
         };

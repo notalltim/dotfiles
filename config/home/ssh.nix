@@ -24,6 +24,13 @@ in
       rekeyFile = cfg.privkey;
       path = "${config.home.homeDirectory}/.ssh/id_${config.home.username}";
       mode = "600";
+      generator = {
+        script = "ssh-key";
+        tags = [
+          "ssh"
+          "local"
+        ];
+      };
     };
     home.file."${config.home.homeDirectory}/.ssh/id_${config.home.username}.pub".source = cfg.pubkey;
 
