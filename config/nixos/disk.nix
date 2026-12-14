@@ -9,6 +9,11 @@ let
     ;
   inherit (lib.types) nullOr str;
   cfg = config.baseline.disk;
+  impCfg = config.baseline.impermanence or { enable = false; };
+  impEnabled = impCfg.enable or false;
+  ephemeralHome = impCfg.ephemeralHome or false;
+  persistPath = impCfg.persistPath or "/persist";
+
   detectedDisks = config.baseline.facter.internalDisks or [ ];
   missingDeviceMessage =
     if !(config.hardware.facter.enable or false) then
@@ -17,6 +22,18 @@ let
       "baseline.disk.device could not be auto-detected from hardware.facter (no internal disks found). Set baseline.disk.device explicitly."
     else
       "baseline.disk.device is ambiguous: hardware.facter found ${toString (builtins.length detectedDisks)} internal disks (${lib.concatStringsSep ", " detectedDisks}). Set baseline.disk.device explicitly.";
+
+  # Fast NVMe-friendly Btrfs mount options:
+  # - compress=zstd:1: ~2x faster writes than default zstd:3 with ~95% of the ratio
+  # - noatime: avoids write amplification on reads
+  # - discard=async: non-blocking batched SSD TRIM (pairs with LUKS allowDiscards)
+  # - space_cache=v2: modern free-space tree cache
+  btrfsMountOptions = [
+    "compress=zstd:1"
+    "noatime"
+    "discard=async"
+    "space_cache=v2"
+  ];
 in
 {
   options.baseline.disk = {
@@ -107,6 +124,13 @@ in
       tctiEnvironment.enable = mkDefault true;
     };
 
+    # Monthly background checksum verification for Btrfs data & metadata
+    services.btrfs.autoScrub = {
+      enable = mkDefault true;
+      interval = mkDefault "monthly";
+      fileSystems = mkDefault [ "/" ];
+    };
+
     disko.devices.disk.main = {
       type = "disk";
       device = if cfg.device != null then cfg.device else throw missingDeviceMessage;
@@ -135,31 +159,49 @@ in
               extraFormatArgs = [
                 "--type=luks2"
                 "--pbkdf=argon2id"
+                "--sector-size=4096"
               ];
               settings = {
                 allowDiscards = true;
+                # Bypass dm-crypt read/write workqueues for higher NVMe parallel IOPS
+                bypassWorkqueues = mkDefault true;
                 crypttabExtraOpts = optional cfg.tpm2.enable "tpm2-device=auto";
               };
               content = {
                 type = "btrfs";
                 extraArgs = [ "-f" ];
+                postCreateHook = mkIf impEnabled ''
+                  MNT=$(mktemp -d)
+                  mount -o subvol=/ /dev/mapper/${lib.escapeShellArg cfg.luksName} "$MNT"
+                  trap 'umount "$MNT" || true; rmdir "$MNT" || true' EXIT
+                  if [ ! -e "$MNT/@root-blank" ]; then
+                    btrfs subvolume snapshot -r "$MNT/@root" "$MNT/@root-blank"
+                  fi
+                '';
                 subvolumes = {
                   "@root" = {
                     mountpoint = "/";
-                    mountOptions = [
-                      "compress=zstd"
-                      "noatime"
-                    ];
+                    mountOptions = btrfsMountOptions;
                   };
                   "@nix" = {
                     mountpoint = "/nix";
-                    mountOptions = [
-                      "compress=zstd"
-                      "noatime"
-                    ];
+                    mountOptions = btrfsMountOptions;
+                  };
+                  "@persist" = mkIf impEnabled {
+                    mountpoint = persistPath;
+                    mountOptions = btrfsMountOptions;
+                  };
+                  "@log" = mkIf impEnabled {
+                    mountpoint = "/var/log";
+                    mountOptions = btrfsMountOptions;
+                  };
+                  "@home" = mkIf (impEnabled && !ephemeralHome) {
+                    mountpoint = "/home";
+                    mountOptions = btrfsMountOptions;
                   };
                   "@swap" = mkIf (cfg.swapSize != null) {
                     mountpoint = "/.swapvol";
+                    mountOptions = [ "noatime" ];
                     swap.swapfile.size = cfg.swapSize;
                   };
                 };

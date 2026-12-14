@@ -58,6 +58,9 @@ LUKS_PASSWORD_FILE=""
 LUKS_DEVICE=""
 SECUREBOOT_ENABLED=""
 MEASURED_BOOT_ENABLED=""
+IMPERMANENCE_ENABLED=""
+PERSIST_PATH="/persist"
+EPHEMERAL_HOME=""
 HOST_IDENTITY_PATH=""
 REKEY_STORAGE_MODE=""
 REKEY_CACHE_DIR=""
@@ -565,6 +568,9 @@ load_store_path_defaults() {
   LUKS_DEVICE="${LUKS_DEVICE_OVERRIDE:-/dev/disk/by-partlabel/disk-main-luks}"
   SECUREBOOT_ENABLED="true"
   MEASURED_BOOT_ENABLED="true"
+  IMPERMANENCE_ENABLED="false"
+  PERSIST_PATH="/persist"
+  EPHEMERAL_HOME="false"
   HOST_IDENTITY_PATH=""
   REKEY_STORAGE_MODE=""
   REKEY_CACHE_DIR=""
@@ -605,6 +611,9 @@ introspect_flake() {
           else null;
         securebootEnabled = cfg.baseline.secureboot.enable || cfg.boot.lanzaboote.enable;
         measuredBootEnabled = cfg.boot.lanzaboote.measuredBoot.enable or false;
+        impermanenceEnabled = cfg.baseline.impermanence.enable or false;
+        persistPath = cfg.baseline.impermanence.persistPath or "/persist";
+        ephemeralHome = cfg.baseline.impermanence.ephemeralHome or false;
         facterEnabled = cfg.hardware.facter.enable;
         hostIdentityPath =
           if cfg.age.identityPaths != [ ]
@@ -640,6 +649,9 @@ introspect_flake() {
   LUKS_DEVICE="$(jq -r '.luksDevice // ""' <<< "$meta_json")"
   SECUREBOOT_ENABLED="$(jq -r '.securebootEnabled' <<< "$meta_json")"
   MEASURED_BOOT_ENABLED="$(jq -r '.measuredBootEnabled' <<< "$meta_json")"
+  IMPERMANENCE_ENABLED="$(jq -r '.impermanenceEnabled' <<< "$meta_json")"
+  PERSIST_PATH="$(jq -r '.persistPath // "/persist"' <<< "$meta_json")"
+  EPHEMERAL_HOME="$(jq -r '.ephemeralHome' <<< "$meta_json")"
   HOST_IDENTITY_PATH="$(jq -r '.hostIdentityPath // ""' <<< "$meta_json")"
   REKEY_STORAGE_MODE="$(jq -r '.rekeyStorageMode // ""' <<< "$meta_json")"
   REKEY_CACHE_DIR="$(jq -r '.rekeyCacheDir // ""' <<< "$meta_json")"
@@ -665,6 +677,13 @@ print_plan() {
     fi
   else
     echo "  Secure Boot: disabled"
+  fi
+  if [ "$IMPERMANENCE_ENABLED" = "true" ]; then
+    if [ "$EPHEMERAL_HOME" = "true" ]; then
+      echo "  Impermanence: enabled (persist: $PERSIST_PATH, home: ephemeral)"
+    else
+      echo "  Impermanence: enabled (persist: $PERSIST_PATH, home: persistent @home)"
+    fi
   fi
   if [ "$MODE" = "remote" ]; then
     if [ "$SUBSTITUTE_ON_DEST" -eq 1 ]; then
@@ -731,20 +750,25 @@ stage_agenix_keys() {
     echo "[!!] Skipping host key staging ($host_key_age or age identity not found)."
   fi
 
-  local u user_key_age user_key_pub user_ssh_dir
+  local u user_key_age user_key_pub user_ssh_rel user_ssh_dir
   for u in "${USERS_LIST[@]}"; do
     user_key_age="$HOST_DIR/$u.age"
     user_key_pub="$HOST_DIR/$u.pub"
     if [ -f "$user_key_age" ] && [ "${#rage_id_args[@]}" -gt 0 ]; then
-      user_ssh_dir="$EXTRA_FILES/home/$u/.ssh"
+      if [ "$IMPERMANENCE_ENABLED" = "true" ] && [ "$EPHEMERAL_HOME" = "true" ]; then
+        user_ssh_rel="${PERSIST_PATH}/home/$u/.ssh"
+      else
+        user_ssh_rel="/home/$u/.ssh"
+      fi
+      user_ssh_dir="$EXTRA_FILES/${user_ssh_rel#/}"
       mkdir -p "$user_ssh_dir"
       chmod 700 "$user_ssh_dir"
-      echo "[..] Decrypting user identity $user_key_age -> /home/$u/.ssh/id_$HOSTNAME..."
+      echo "[..] Decrypting user identity $user_key_age -> $user_ssh_rel/id_$HOSTNAME..."
       (umask 077 && rage -d "${rage_id_args[@]}" "$user_key_age" > "$user_ssh_dir/id_$HOSTNAME")
       if [ -f "$user_key_pub" ]; then
         install -m 644 "$user_key_pub" "$user_ssh_dir/id_$HOSTNAME.pub"
       fi
-      STAGED_USERS+=("$u")
+      STAGED_USERS+=("$u:$user_ssh_rel")
       echo "[ok] Staged user identity key for $u."
     fi
   done
@@ -898,11 +922,13 @@ run_remote_install() {
   # After nixos-anywhere (kexec or installer ISO), root@ is authorized on the installer.
   local remote_root="root@${TARGET#*@}"
 
-  local u
-  for u in "${STAGED_USERS[@]}"; do
+  local entry u ssh_rel
+  for entry in "${STAGED_USERS[@]}"; do
+    u="${entry%%:*}"
+    ssh_rel="${entry#*:}"
     # shellcheck disable=SC2029
     ssh "${SSH_OPTS[@]}" "$remote_root" \
-      "nixos-enter --root /mnt -- chown -R $(printf '%q' "$u"): $(printf '%q' "/home/$u/.ssh") 2>/dev/null || true"
+      "nixos-enter --root /mnt -- chown -R $(printf '%q' "$u"): $(printf '%q' "$ssh_rel") 2>/dev/null || true"
   done
 
   if [ -n "$USER_PASSWORDS_DIR" ] && [ -d "$USER_PASSWORDS_DIR" ]; then
@@ -1012,9 +1038,11 @@ run_local_install() {
     nixos-install --flake "$FLAKE_DIR#$HOST" --no-root-passwd "${install_extra_args[@]}"
   fi
 
-  local u
-  for u in "${STAGED_USERS[@]}"; do
-    nixos-enter --root /mnt -- chown -R "$u:" "/home/$u/.ssh" 2>/dev/null || true
+  local entry u ssh_rel
+  for entry in "${STAGED_USERS[@]}"; do
+    u="${entry%%:*}"
+    ssh_rel="${entry#*:}"
+    nixos-enter --root /mnt -- chown -R "$u:" "$ssh_rel" 2>/dev/null || true
   done
 
   if [ -n "$USER_PASSWORDS_DIR" ] && [ -d "$USER_PASSWORDS_DIR" ]; then

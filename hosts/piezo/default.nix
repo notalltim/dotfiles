@@ -8,6 +8,7 @@
       imageSize = "10G";
     };
     secureboot.enable = true;
+    impermanence.enable = true;
   };
 
   users.users.tgallion = {

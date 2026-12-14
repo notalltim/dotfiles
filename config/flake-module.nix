@@ -38,6 +38,7 @@ let
   nixosUpstream = prefixAttrs "upstream-" {
     inherit (inputs.home-manager.nixosModules) home-manager;
     disko = inputs.disko.nixosModules.default;
+    impermanence = inputs.impermanence.nixosModules.impermanence;
     lanzaboote = inputs.lanzaboote.nixosModules.lanzaboote;
     agenix = inputs.agenix.nixosModules.default;
     agenix-rekey = inputs.agenix-rekey.nixosModules.default;

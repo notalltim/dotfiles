@@ -4,7 +4,7 @@
 
 Personal NixOS and Home Manager dotfiles managed as a **Nix Flake** using **`flake-parts`** (`x86_64-linux`, currently tracking **`nixos-26.11`**).
 
-- **Core stack:** NixOS, Home Manager (both integrated into NixOS and standalone via `nixGL` / `targets.genericLinux`), `denful/import-tree`, `disko`, `lanzaboote` (`v1.2.0`), `nixos-hardware`, `nixos-facter`
+- **Core stack:** NixOS, Home Manager (both integrated into NixOS and standalone via `nixGL` / `targets.genericLinux`), `denful/import-tree`, `disko`, `impermanence`, `lanzaboote` (`v1.2.0`), `nixos-hardware`, `nixos-facter`
 - **Desktop & Editor:** Hyprland (`configType = "lua"`, UWSM), `greetd`/`tuigreet`, `waybar`, `wleave`, `ulauncher`, `stylix` (Nightfox Base16), Neovim via `nixvim`, Fish + Kitty + Zellij + Starship
 - **Secrets:** `agenix` + `agenix-rekey` (`storageMode = "derivation"`, YubiKey PIV/FIDO2-HMAC master identities)
 - **Formatting & Linting:** `treefmt-nix` (`nixfmt` strict, `deadnix`, `statix`, `nixf-diagnose`)
@@ -66,8 +66,11 @@ Personal NixOS and Home Manager dotfiles managed as a **Nix Flake** using **`fla
 
 ### Provisioning, Disks & Secure Boot
 - **Declarative disk layout (`config/nixos/disk.nix` + `config/nixos/facter.nix`):**
-  - `baseline.disk.enable = true` provisions GPT with a single FAT32 `/boot` ESP (`umask=0077`), LUKS2 (`argon2id`, `tpm2-device=auto`, `allowDiscards`), and Btrfs (`@root`, `@nix`, optional `@swap`).
+  - `baseline.disk.enable = true` provisions GPT with a single FAT32 `/boot` ESP (`umask=0077`), LUKS2 (`argon2id`, `--sector-size=4096`, `bypassWorkqueues`, `allowDiscards`, `tpm2-device=auto`), and Btrfs (`compress=zstd:1`, `noatime`, `discard=async`, `space_cache=v2`, monthly `autoScrub`, `@root`, `@nix`, optional `@swap`, plus `@root-blank`/`@persist`/`@log`/`@home` when impermanence is enabled).
   - When `hardware.facter.enable = true` and a single non-USB internal disk is present in `facter.json`, `config/nixos/facter.nix` auto-sets `baseline.disk.device` (preferring `/dev/disk/by-id/...`). Multi-disk hosts must set `baseline.disk.device` explicitly.
+- **Impermanence (`config/nixos/impermanence/`):**
+  - Opt-in via `baseline.impermanence.enable = true` (enabled on `piezo`). Uses `nix-community/impermanence` and a stage-1 `systemd` `btrfs-rollback` service to roll `@root` back to `@root-blank` on every boot while retaining 14 days of `@old_roots/` snapshots.
+  - Keeps `/home` persistent on `@home` by default (`ephemeralHome = false`), with `ephemeralHome = true` provisioned when ready for ephemeral `/home`. Moves `age.identityPaths` and OpenSSH host keys onto `/persist/etc/ssh/` (`neededForBoot = true`).
 - **Secure Boot & TPM2 (`config/nixos/secureboot.nix`):**
   - `baseline.secureboot.enable = true` is a single toggle that applies `mkDefault` upstream `boot.lanzaboote.*` defaults (`autoGenerateKeys`, `autoEnrollKeys`, `measuredBoot` PCRs `0, 4, 7`, `configurationLimit = 4`) and installs `baseline-enroll-tpm`.
   - Override Lanzaboote settings directly on `boot.lanzaboote.*` rather than adding wrapper options (for example, `boot.lanzaboote.measuredBoot.enable = false` on older TPM 2.0 chips lacking `TPM2_CC_PolicyAuthorizeNV` such as `corona`, which falls back to `--tpm2-pcrs=0+7` in `baseline-enroll-tpm`).
@@ -100,10 +103,10 @@ nix fmt
 # Fast formatting + static analysis check only (nixfmt, deadnix, statix, nixf-diagnose)
 nix build --no-link .#checks.x86_64-linux.treefmt
 
-# Run all flake evaluation checks, treefmt, and all 6 QEMU/KVM VM integration tests
+# Run all flake evaluation checks, treefmt, and all 7 QEMU/KVM VM integration tests
 nix flake check
 
-# Run an individual VM test (bootstrap-local | bootstrap-backup-password |
+# Run an individual VM test (bootstrap-local | bootstrap-impermanence | bootstrap-backup-password |
 # bootstrap-remote-usb | bootstrap-remote-nixos | bootstrap-cli-coverage | installer-iso-boot)
 nix build --no-link -L .#checks.x86_64-linux.bootstrap-cli-coverage
 

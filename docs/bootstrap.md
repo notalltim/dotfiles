@@ -2,7 +2,8 @@
 
 This repository provides a declarative, flake-driven bootstrap pipeline for provisioning new NixOS hosts or reprovisioning existing ones with:
 
-- **`disko` + LUKS2 (`argon2id`) + Btrfs** (`@root`, `@nix`, optional `@swap`) and a single FAT32 `/boot` ESP (`config/nixos/disk.nix`)
+- **`disko` + LUKS2 (`argon2id`, 4K sectors, `bypassWorkqueues`, `allowDiscards`) + Btrfs** (`compress=zstd:1`, `noatime`, `discard=async`, `space_cache=v2`, monthly `autoScrub`) with a single FAT32 `/boot` ESP (`config/nixos/disk.nix`)
+- **Opt-in Impermanence (`nix-community/impermanence` + Btrfs root rollback)** (`config/nixos/impermanence/`): rolls `@root` back to a pristine `@root-blank` snapshot on every boot while retaining 14 days of `@old_roots/` snapshots, keeping `/persist`, `/var/log`, `/nix`, and `/home` persistent (with `ephemeralHome = true` ready when you want ephemeral `/home` too)
 - **Lanzaboote** auto-generated & auto-enrolled UEFI Secure Boot (`autoGenerateKeys` + `autoEnrollKeys`) + **Measured Boot** (`systemd-pcrlock`, PCRs `0, 4, 7`) (`config/nixos/secureboot.nix`)
 - **TPM2 + PIN** daily disk unlock bound to the measured boot policy, plus a **standalone offline backup recovery key / password** (no YubiKey required to unlock LUKS if hardware fails)
 - **`hardware.facter` (`nixos-facter`)** declarative hardware reporting
@@ -133,6 +134,50 @@ When you are ready to wipe and reprovision `aurora` or `corona` with `disko` + L
    ```
 2. Remove manual `boot.loader.systemd-boot.enable = true;` (Lanzaboote replaces it).
 3. Run `nix fmt && nix flake check`, then provision using Mode A or Mode B above.
+
+---
+
+## Enabling Impermanence on an Existing Btrfs Host (In-Place Migration)
+
+Hosts provisioned with `baseline.disk.enable = true` (like `corona`) can enable `baseline.impermanence.enable = true;` **without wiping the drive** by creating the Btrfs subvolumes in place from a live USB (or while booted if you stop user sessions for `/home`):
+
+1. Boot the USB installer ISO, unlock LUKS, and mount the top-level Btrfs pool (`subvol=/`):
+   ```bash
+   sudo cryptsetup open /dev/disk/by-partlabel/disk-main-luks cryptroot
+   sudo mkdir -p /mnt/btrfs
+   sudo mount -o subvol=/ /dev/mapper/cryptroot /mnt/btrfs
+   ```
+2. Create `@root-blank`, `@persist`, `@log`, and `@home`, and copy existing state into them:
+   ```bash
+   sudo btrfs subvolume create /mnt/btrfs/@root-blank
+   sudo btrfs property set -ts /mnt/btrfs/@root-blank ro true
+   sudo btrfs subvolume create /mnt/btrfs/@persist
+   sudo btrfs subvolume create /mnt/btrfs/@log
+   sudo btrfs subvolume create /mnt/btrfs/@home
+
+   # Move /home and /var/log contents onto their dedicated subvolumes
+   sudo cp -a /mnt/btrfs/@root/home/. /mnt/btrfs/@home/
+   sudo cp -a /mnt/btrfs/@root/var/log/. /mnt/btrfs/@log/
+
+   # Copy critical state into @persist (host SSH key, machine-id, Lanzaboote keys, NM, etc.)
+   sudo mkdir -p /mnt/btrfs/@persist/etc/ssh /mnt/btrfs/@persist/var/lib
+   sudo cp -a /mnt/btrfs/@root/etc/machine-id /mnt/btrfs/@persist/etc/
+   sudo cp -a /mnt/btrfs/@root/etc/ssh/* /mnt/btrfs/@persist/etc/ssh/
+   for dir in sbctl nixos systemd NetworkManager bluetooth boltd fwupd cups colord; do
+     if [ -d "/mnt/btrfs/@root/var/lib/$dir" ]; then
+       sudo cp -a "/mnt/btrfs/@root/var/lib/$dir" /mnt/btrfs/@persist/var/lib/
+     fi
+   done
+   if [ -d /mnt/btrfs/@root/etc/NetworkManager/system-connections ]; then
+     sudo mkdir -p /mnt/btrfs/@persist/etc/NetworkManager
+     sudo cp -a /mnt/btrfs/@root/etc/NetworkManager/system-connections /mnt/btrfs/@persist/etc/NetworkManager/
+   fi
+   if [ -d /mnt/btrfs/@root/etc/cups ]; then
+     sudo cp -a /mnt/btrfs/@root/etc/cups /mnt/btrfs/@persist/etc/
+   fi
+   ```
+3. Unmount (`/mnt/btrfs`) and reboot back into the host, enable `baseline.impermanence.enable = true;` in `hosts/<host>/config.nix`, and run `sudo nixos-rebuild boot --flake .#<host>` followed by a reboot!
+   *(Optional later: set `baseline.impermanence.ephemeralHome = true;` and declare persisted user paths under `environment.persistence."/persist".users.<user>` or `home.persistence` to make `/home` ephemeral too.)*
 
 ---
 

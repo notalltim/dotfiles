@@ -5,15 +5,18 @@
   ...
 }:
 let
-  inherit (lib) attrNames;
+  inherit (lib) attrNames optionalString;
   inherit (config.baseline) host;
+  persistPrefix = optionalString (config.baseline.impermanence.enable or false) (
+    config.baseline.impermanence.persistPath or "/persist"
+  );
 in
 {
 
   # users.groups.secrets.members = attrNames host.users;
   # Avoid issue where the nix build user owns the secrets
   age = {
-    identityPaths = [ "/etc/ssh/ssh_${host.hostname}_ed25519_key" ];
+    identityPaths = [ "${persistPrefix}/etc/ssh/ssh_${host.hostname}_ed25519_key" ];
     rekey = {
       inherit (host) hostPubkey;
       cacheDir = "/tmp/agenix-rekey/${host.hostname}";
