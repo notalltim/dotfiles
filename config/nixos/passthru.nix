@@ -29,6 +29,7 @@ let
     "tools"
     "nixvim"
     "firefox"
+    "swayosd"
     "ulauncher"
     "waybar"
     "spotify"

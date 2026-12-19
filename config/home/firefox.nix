@@ -8,7 +8,6 @@ let
   inherit (lib)
     mkMerge
     mkEnableOption
-    mkDefault
     mkIf
     mkOption
     listToAttrs

@@ -20,6 +20,8 @@ let
     mapAttrsToList
     mapAttrs'
     attrValues
+    filter
+    filterAttrs
     ;
   inherit (lib.types) str attrsOf;
   inherit (lib.generators) mkLuaInline;
@@ -151,7 +153,9 @@ in
           ]
 
           # Add default apps to the environment
-          ++ (map (x: x.package) (attrValues config.baseline.apps));
+          ++ (filter (p: p != null) (
+            map (x: x.package) (filter (x: x.enable) (attrValues config.baseline.apps))
+          ));
 
         inherit (cfg) sessionVariables;
       };
@@ -166,6 +170,7 @@ in
         # hyprpaper.enable = mkDefault false;
         hyprpolkitagent.enable = mkDefault true;
         # theme.enable = mkDefault true;
+        swayosd.enable = mkDefault true;
         ulauncher.enable = mkDefault true;
         waybar.enable = mkDefault true;
         wlogout.enable = mkDefault true;
@@ -200,7 +205,7 @@ in
           (mapAttrs' (name: v: {
             inherit name;
             value = mkDefault (mkVar (wrapHyprCommand v.command));
-          }) config.baseline.apps)
+          }) (filterAttrs (_: v: v.enable && v.command != null) config.baseline.apps))
           # Display settings
           {
             config = {
@@ -443,20 +448,21 @@ in
                 {
                   XF86AudioRaiseVolume = "Volume up";
                   XF86AudioLowerVolume = "Volume down";
-                  XF86MonBrightnessUp = "Brightnesss up";
-                  XF86MonBrightnessDown = "Brightnesss down";
+                  XF86MonBrightnessUp = "Brightness up";
+                  XF86MonBrightnessDown = "Brightness down";
                 }
                 .${key}
               )
               (
                 key:
                 let
+                  inherit (config.baseline.apps.osd) commands;
                   command =
                     {
-                      "XF86AudioRaiseVolume" = "wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+";
-                      "XF86AudioLowerVolume" = "wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-";
-                      "XF86MonBrightnessUp" = "brightnessctl s 10%+";
-                      "XF86MonBrightnessDown" = "brightnessctl s 10%-";
+                      XF86AudioRaiseVolume = commands.volumeUp;
+                      XF86AudioLowerVolume = commands.volumeDown;
+                      XF86MonBrightnessUp = commands.brightnessUp;
+                      XF86MonBrightnessDown = commands.brightnessDown;
                     }
                     .${key};
                 in
@@ -479,14 +485,15 @@ in
               (
                 key:
                 let
+                  inherit (config.baseline.apps.osd) commands;
                   command =
                     {
-                      XF86AudioMute = "wpctl set-mute @DEFAULT_AUDIO_SINK@ toggle";
-                      XF86AudioMicMute = "wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle";
-                      XF86AudioNext = "playerctl next";
-                      XF86AudioPrev = "playerctl previous";
-                      XF86AudioPlay = "playerctl play-pause";
-                      XF86AudioPause = "playerctl play-pause";
+                      XF86AudioMute = commands.volumeMute;
+                      XF86AudioMicMute = commands.micMute;
+                      XF86AudioNext = commands.mediaNext;
+                      XF86AudioPrev = commands.mediaPrev;
+                      XF86AudioPlay = commands.mediaPlayPause;
+                      XF86AudioPause = commands.mediaPlayPause;
                     }
                     .${key};
                 in
