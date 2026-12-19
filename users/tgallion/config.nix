@@ -8,7 +8,6 @@ let
   inherit (config.baseline.users) tgallion;
   inherit (config.baseline) host user;
   inherit (lib) mkIf;
-  gpuWrapCheck = config.lib.nixGL.wrap;
 in
 mkIf (user.name == "tgallion") {
 
@@ -19,8 +18,8 @@ mkIf (user.name == "tgallion") {
     enableDebugInfo = true;
 
     packages = with pkgs; [
-      (gpuWrapCheck kicad)
-      (gpuWrapCheck freecad)
+      kicad
+      freecad
       jellyfin-media-player
       discord
       radeontop

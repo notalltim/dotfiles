@@ -4,7 +4,7 @@
 
 Personal NixOS and Home Manager dotfiles managed as a **Nix Flake** using **`flake-parts`** (`x86_64-linux`, currently tracking **`nixos-26.11`**).
 
-- **Core stack:** NixOS, Home Manager (both integrated into NixOS and standalone via `nixGL` / `targets.genericLinux`), `denful/import-tree`, `disko`, `impermanence`, `lanzaboote` (`v1.2.0`), `nixos-facter`
+- **Core stack:** NixOS, Home Manager (both integrated into NixOS and standalone via `targets.genericLinux`), `denful/import-tree`, `disko`, `impermanence`, `lanzaboote` (`v1.2.0`), `nixos-facter`
 - **Desktop & Editor:** Hyprland (`configType = "lua"`, UWSM), `greetd`/`tuigreet`, `waybar`, `wleave`, `ulauncher`, `stylix` (Nightfox Base16), Neovim via `nixvim`, Fish + Kitty + Zellij + Starship
 - **Secrets:** `agenix` + `agenix-rekey` (`storageMode = "derivation"`, YubiKey PIV/FIDO2-HMAC master identities)
 - **Formatting & Linting:** `treefmt-nix` (`nixfmt` strict, `deadnix`, `statix`, `nixf-diagnose`)
@@ -40,6 +40,7 @@ Personal NixOS and Home Manager dotfiles managed as a **Nix Flake** using **`fla
 ## Project Conventions
 
 ### Flake & Module Auto-Discovery (`import-tree`)
+
 - **`flake-module.nix` auto-discovery:** `flake.nix` uses `denful/import-tree` (`import-tree.match ".*/flake-module\\.nix" ./.`) to automatically import every `flake-module.nix` across the repository (ignoring `/_`-prefixed paths).
   - **New hosts:** Drop `hosts/<name>/flake-module.nix` setting `baseline.hosts.<name>.path = ./.;` (or run `bootstrap --new-host <name>`) — no edits to `hosts/` or `flake.nix` needed.
   - **New users:** Drop `users/<name>/flake-module.nix` exporting `flake.nixosModules.user-<name>` and `flake.homeModules.user-<name>`.
@@ -50,6 +51,7 @@ Personal NixOS and Home Manager dotfiles managed as a **Nix Flake** using **`fla
 - **Minimal `flakeSource`:** `hosts/flake-module.nix` constructs `specialArgs.flakeSource` via `lib.fileset.toSource` containing only `default.nix`, `flake.nix`, `flake.lock`, `overlays/`, and `pkgs/`. Because `import-tree` only loads `flake-module.nix` files present in the tree, `flakeSource` evaluates `legacyPackages` cleanly without needing any host, user, config, module, installer, or test files.
 
 ### Configuration Architecture (`baseline.*`)
+
 - **Universal import + gating:** `hosts/flake-module.nix` imports all `flake.nixosModules` into every NixOS host and all `flake.homeModules` into every Home Manager config.
   - Feature modules define options under `options.baseline.<name>` (typically with `mkEnableOption`) and guard `config` with `mkIf cfg.enable`.
   - Host configs guard with `mkIf (config.baseline.host.name == "<host>")`.
@@ -59,12 +61,12 @@ Personal NixOS and Home Manager dotfiles managed as a **Nix Flake** using **`fla
   - Use `baseline.homeCommon` to push host-level HM config down to all users, and `baseline.userCommon` to push shared `users.users.*` config (e.g. `extraGroups`).
 - **Shared helpers (`config/shared/lib.nix`):** `baselineLib` is injected via `_module.args`. Use `baselineLib.mkPathReproducible` for path options and `baselineLib.hypr.*` (`mkBind`, `mkMultiBind`, `mkVar`, etc.) when writing Hyprland Lua configs (`configType = "lua"`).
 - **Non-NixOS & compatibility:**
-  - Wrap GPU-accelerated GUI packages in Home Manager with `config.lib.nixGL.wrap` for standalone non-NixOS hosts (`baseline.non-nixos`).
   - Guard Nix package assumptions with `config.nix.package != null` where externally managed Nix may be used.
   - Keep version-compatibility shims in `config/{home,nixos}/25-05-compat.nix`.
 - **Shell scripts:** Prefer `pkgs.writeShellApplication` for non-trivial scripts (enforces `shellcheck` at build time).
 
 ### Provisioning, Disks & Secure Boot
+
 - **Declarative hardware & disk layout (`config/nixos/facter/` + `config/nixos/disk.nix`):**
   - Every NixOS host derives hardware configuration automatically from `hosts/<host>/facter.json` (auto-wired by `config/nixos/facter/default.nix`; no `hardware.nix` files or `nixos-hardware` dependency).
   - `config/nixos/facter/` derives GPUs & hybrid NVIDIA PRIME bus IDs/offload/battery-saver specialisation/legacy_580/Intel GuC+VA-API/AMD initrd/`nvtop` (`graphics.nix`), laptop chassis (`tlp`/`libinput`/`thermald`/`automatic-timezoned`)/Thunderbolt/QMK keyboards (`peripherals.nix`), NVMe `fstrim` & single internal disk `baseline.disk.device` (`disk.nix`), and SMBIOS-matched board/firmware errata (`quirks.nix`).
@@ -82,12 +84,14 @@ Personal NixOS and Home Manager dotfiles managed as a **Nix Flake** using **`fla
   - Users can declare `passwordFile` (`users/<user>/secrets/password.age` containing a `mkpasswd -m yescrypt` hash), automatically wired to `age.secrets."user-password-<user>"` and `users.users.<user>.hashedPasswordFile`, alongside `openssh.authorizedKeys.keyFiles`.
 
 ### Secrets (`agenix` / `agenix-rekey`)
+
 - Never commit unencrypted real secrets, private keys, or API tokens (the only committed plaintext age key is the test-only key under `tests/fixtures/` used by offline VM tests).
 - Store encrypted `.age` files under `users/<user>/secrets/` or `hosts/<host>/` (and public `.pub` keys alongside them).
 - Master YubiKey identities are defined in `config/shared/secrets/default.nix`, and reusable secret generators (`hostkey`, `password`, `ssh-key`, `github-token`, `gitlab-token`, `cachix-token`, `codeium-apikey`) live in `config/shared/secrets/generators.nix`.
 - Rotate secrets via `nix run .#rotate-secrets -- status|auto|tokens|github|gitlab|cachix|codeium|password|ssh|hostkey` (wraps `agenix generate` + automatic derived-secret cascade + `agenix rekey` with backup/rollback safety).
 
 ### Formatting & Static Analysis
+
 - All Nix files must pass `treefmt-nix` checks configured in `flake.nix`:
   - `nixfmt` (`strict = true`, RFC style)
   - `deadnix` (no unused bindings/arguments)

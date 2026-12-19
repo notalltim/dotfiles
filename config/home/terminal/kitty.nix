@@ -8,7 +8,6 @@ let
   inherit (lib.strings) concatMapStringsSep;
   inherit (lib.options) mkEnableOption;
   inherit (lib) mkIf mkDefault optionalString;
-  gpuWrapCheck = config.lib.nixGL.wrap;
   font_features =
     types:
     concatMapStringsSep "\n" (
@@ -40,7 +39,7 @@ in
         disable_ligatures = "cursor";
       };
       # Support kitty on non nixos system
-      package = gpuWrapCheck pkgs.kitty;
+      package = pkgs.kitty;
 
       extraConfig = font_features [
         "Regular"
