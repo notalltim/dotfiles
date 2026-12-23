@@ -138,6 +138,8 @@ in
     # AMD GPU
     (mkIf (hasAmdGpu || config.hardware.facter.detected.graphics.amd.enable) {
       hardware.amdgpu.initrd.enable = mkDefault true;
+      # Hardware cursor are broken on AMD
+      baseline.homeCommon.wayland.windowManager.hyprland.settings.config.cursor.no_hardware_cursors = 1;
     })
 
     # Intel iGPU (VA-API + OneVPL + OpenCL compute runtime)
