@@ -158,6 +158,10 @@ in
               passwordFile = cfg.luksPasswordFile;
               extraFormatArgs = [
                 "--type=luks2"
+                # AES-256-XTS (512-bit XTS key = two 256-bit AES keys -> 128-bit PQ strength)
+                "--cipher=aes-xts-plain64"
+                "--key-size=512"
+                "--hash=sha512"
                 "--pbkdf=argon2id"
                 "--sector-size=4096"
               ];

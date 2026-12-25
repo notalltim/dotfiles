@@ -143,10 +143,14 @@ pkgs.testers.runNixOSTest {
         "-o ConnectTimeout=5 root@192.168.1.2"
       )
 
-      with subtest("1. Real .iso CD-ROM boots under UEFI OVMF and exposes SSH with authorized key"):
+      with subtest("1. Real .iso CD-ROM boots under UEFI OVMF and exposes PQ-hardened SSH with authorized key"):
         controller.wait_until_succeeds(f"{ssh_cmd} true", timeout=120)
         controller.succeed(f"{ssh_cmd} 'test -d /sys/firmware/efi'")
         controller.succeed(f"{ssh_cmd} \"grep -q 'VARIANT_ID=installer' /etc/os-release\"")
+        # Verify ISO sshd enforces PQ-only KEX (negotiates mlkem768x25519-sha256 and rejects classical-only KEX)
+        kex_log = controller.succeed(f"{ssh_cmd} -vv true 2>&1")
+        assert "kex: algorithm: mlkem768x25519-sha256" in kex_log, f"Expected PQ KEX mlkem768x25519-sha256:\n{kex_log}"
+        controller.fail(f"{ssh_cmd} -o KexAlgorithms=curve25519-sha256 true")
 
       with subtest("2. ISO pre-installs all bootstrap tools, flakes, and YubiKey/TPM2 services"):
         controller.succeed(f"{ssh_cmd} 'systemctl is-active sshd.service pcscd.service'")
@@ -155,6 +159,7 @@ pkgs.testers.runNixOSTest {
           "nixos-facter --version >/dev/null",
           "disko --help >/dev/null",
           "sbctl --help >/dev/null",
+          "age --version >/dev/null",
           "rage --version >/dev/null",
           "age-plugin-yubikey --version >/dev/null",
           "command -v age-plugin-fido2-hmac >/dev/null",

@@ -7,10 +7,12 @@
   ...
 }:
 let
-  inherit (lib) mkOption;
+  inherit (lib) mkDefault mkOption trim;
   inherit (lib.types) nullOr path str;
   inherit (baselineLib) mkPathReproducible;
   cfg = config.baseline.secrets;
+
+  readRecipient = file: trim (builtins.readFile file);
 in
 {
   imports = [
@@ -33,40 +35,36 @@ in
     defaultIdentity = mkOption {
       type = path;
       apply = mkPathReproducible;
-      default = ./identities/yubikey-3314879-piv.pub;
+      default = ./identities/yubikey-33148791-piv-pq.pub;
     };
     defaultIdentityPubkey = mkOption {
       type = str;
-      default = "age1yubikey1q0yy5s8ysq2za2hkm588dzwhur3a0t5d095salcp6n7ttg9a48af6fu4hxt";
+      default = readRecipient ./identities/yubikey-33148791-piv-pq.recipient;
     };
   };
 
   config = {
     age = {
       rekey = {
-        # Keys that will be tried for unlock
-        masterIdentities = [
+        # Primary PQ hardware identity tried for decryption (also encrypted to via pubkey).
+        masterIdentities = mkDefault [
           {
             identity = cfg.defaultIdentity;
             pubkey = cfg.defaultIdentityPubkey;
           }
         ];
 
-        # Keys that will also be used for encryption but not for decryption
-        # for backup keys
-        extraEncryptionPubkeys = [
-          # public key of ./identities/yubikey-3314879-piv.pub
-          "age1yubikey1q0yy5s8ysq2za2hkm588dzwhur3a0t5d095salcp6n7ttg9a48af6fu4hxt"
-          # public key of ./identities/yubikey-3314879-hmac.pub
-          "age1tztn7rsjt6r3x2jpr0qmjnrd4jdtqu4lw7e6sdhdr8zx6fdze49q873qdm"
-          # public key of ./identities/yubikey-30665035-piv.pub
-          "age1yubikey1qwa56syvllfur4astym20v52qwgw47akehcjvrvgyycxx44t9szdu3d9vl8"
+        # Backup PQ hardware recipients used for encryption only (pass recipient strings
+        # directly so agenix-rekey's ageWrapper never references non-GC-rooted source paths).
+        extraEncryptionPubkeys = mkDefault [
+          (readRecipient ./identities/yubikey-30665035-piv-pq.recipient)
+          (readRecipient ./identities/yubikey-33339587-hmac-pq.recipient)
         ];
 
-        # Use this for now we are not building on remote hosts at the moment
+        # Keep rekeyed host secrets out of git (derived locally in cacheDir)
         storageMode = "derivation";
 
-        # I am using the FIDO2 and PIV
+        # Hardware key plugins: YubiKey PIV (tagpq) & FIDO2-HMAC (-pq)
         agePlugins = with pkgs; [
           age-plugin-fido2-hmac
           age-plugin-yubikey

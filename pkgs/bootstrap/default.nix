@@ -1,6 +1,7 @@
 {
   lib,
   writeShellApplication,
+  age,
   age-plugin-fido2-hmac,
   age-plugin-yubikey,
   agenix-rekey,
@@ -26,6 +27,7 @@
 writeShellApplication {
   name = "bootstrap";
   runtimeInputs = [
+    age
     age-plugin-fido2-hmac
     age-plugin-yubikey
     agenix-rekey

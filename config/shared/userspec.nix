@@ -39,7 +39,7 @@ let
 
       defaultIdentity = mkOption {
         type = path;
-        default = ./secrets/identities/yubikey-3314879-piv.pub;
+        default = config.baseline.secrets.defaultIdentity;
       };
 
       passwordFile = mkOption {

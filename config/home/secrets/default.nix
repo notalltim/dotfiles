@@ -7,12 +7,22 @@
 let
   inherit (config.baseline) host user;
   inherit (lib)
+    head
+    mkEnableOption
     mkIf
     removeSuffix
-    mkEnableOption
-    head
     ;
   cfg = config.baseline.secrets;
+
+  userKeyPath = "${config.home.homeDirectory}/.config/agenix/id_${host.hostname}.agekey";
+
+  agePqPkg = pkgs.writeShellApplication {
+    name = "age";
+    text = ''
+      export AGE_PQC_REQUIRED=YES
+      exec ${pkgs.age}/bin/age "$@"
+    '';
+  };
 in
 {
   options.baseline.secrets.enable = (mkEnableOption "Enable baseline secrets") // {
@@ -20,14 +30,18 @@ in
   };
   config = mkIf cfg.enable {
     # Used for enrolling keys, editing, and rotating secrets
-    home.packages = with pkgs; [
-      rage
-      agenix-rekey
-      age-plugin-fido2-hmac
-      age-plugin-yubikey
-      pinentry-qt
-      rotate-secrets
-    ];
+    home = {
+      packages = with pkgs; [
+        age
+        rage
+        agenix-rekey
+        age-plugin-fido2-hmac
+        age-plugin-yubikey
+        pinentry-qt
+        rotate-secrets
+      ];
+      sessionVariables.AGE_PQC_REQUIRED = "YES";
+    };
 
     services.yubikey-touch-detector = {
       enable = true;
@@ -50,10 +64,11 @@ in
     };
 
     age = {
-      identityPaths = [ "${config.home.homeDirectory}/.ssh/id_${host.hostname}" ];
+      identityPaths = [ userKeyPath ];
+      package = agePqPkg;
       rekey = {
         hostPubkey = user.userPubkey;
-        # This is needed because the default uses UID which is not know to home-manager
+        # This is needed because the default uses UID which is not known to home-manager
         cacheDir = "/tmp/agenix-rekey.${config.home.username}";
       };
       secrets.userKey = {
@@ -67,7 +82,7 @@ in
         };
         rotation = {
           companionFiles = [ (host.hostPath + "/${user.username}.pub") ];
-          deployPath = "${config.home.homeDirectory}/.ssh/id_${host.hostname}";
+          deployPath = userKeyPath;
           deployOwner = "${config.home.username}:users";
         };
       };

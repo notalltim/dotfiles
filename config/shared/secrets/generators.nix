@@ -18,7 +18,8 @@ let
 in
 {
   age.generators = {
-    # Per-host / per-user agenix bootstrap ed25519 identity keypair
+    # Per-host / per-user agenix bootstrap hybrid post-quantum identity keypair
+    # (ML-KEM-768 + X25519 via rage-keygen --pq -> AGE-SECRET-KEY-PQ-1... / age1pq1...).
     hostkey =
       {
         file,
@@ -27,11 +28,10 @@ in
         ...
       }:
       ''
-        privkey=$( (exec 3>&1; ${pkgs.openssh}/bin/ssh-keygen -q -t ed25519 -N "" -C ${escapeShellArg "${target}:${name}"} -f /proc/self/fd/3 <<<y >/dev/null 2>&1; true) )
-        # Derive public key from private key
-        echo "$privkey" | (exec 3<&0; ${pkgs.openssh}/bin/ssh-keygen -f /proc/self/fd/3 -y) >${escapeShellArg (removeSuffix ".age" file)}.pub
-        # Only output private key for this secret
-        echo "$privkey"
+        privkey="$(${pkgs.rage}/bin/rage-keygen --pq 2>/dev/null)"
+        printf '%s\n' "$privkey" | ${pkgs.rage}/bin/rage-keygen -y > ${escapeShellArg (removeSuffix ".age" file)}.pub
+        echo "[ok] Generated hybrid PQ age identity (mlkem768x25519) for ${target}:${name}" >&2
+        printf '%s\n' "$privkey"
       '';
 
     # Interactive yescrypt password hash for NixOS hashedPasswordFile
@@ -201,8 +201,13 @@ in
             printf '%s\n' "$token"
             exit 0
           fi
+          err_msg="$(${pkgs.jq}/bin/jq -r '.message // .error // ""' "$body_file" 2>/dev/null || true)"
           ${pkgs.coreutils}/bin/rm -f "$body_file"
-          echo "[!!] GitLab API validation returned HTTP $http_code." >&2
+          if [ "$http_code" = "403" ]; then
+            echo "[!!] GitLab API returned HTTP 403''${err_msg:+ ($err_msg)}: token authenticated, but lacks 'read_api'/'self_rotate'/'api' scope to inspect /personal_access_tokens/self." >&2
+          else
+            echo "[!!] GitLab API validation returned HTTP $http_code''${err_msg:+ ($err_msg)}." >&2
+          fi
           printf 'Retry [r], accept anyway [a], or cancel [c]? ' >/dev/tty
           IFS= read -r choice </dev/tty
           case "$choice" in

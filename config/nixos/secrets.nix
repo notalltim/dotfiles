@@ -10,13 +10,18 @@ let
   persistPrefix = optionalString (config.baseline.impermanence.enable or false) (
     config.baseline.impermanence.persistPath or "/persist"
   );
+
+  hostKeyPath = "${persistPrefix}/etc/agenix/${host.hostname}.agekey";
+
+  agePqWrapper = pkgs.writeShellScript "age-pq-strict" ''
+    export AGE_PQC_REQUIRED=YES
+    exec ${pkgs.age}/bin/age "$@"
+  '';
 in
 {
-
-  # users.groups.secrets.members = attrNames host.users;
-  # Avoid issue where the nix build user owns the secrets
   age = {
-    identityPaths = [ "${persistPrefix}/etc/ssh/ssh_${host.hostname}_ed25519_key" ];
+    identityPaths = [ hostKeyPath ];
+    ageBin = "${agePqWrapper}";
     rekey = {
       inherit (host) hostPubkey;
       cacheDir = "/tmp/agenix-rekey/${host.hostname}";
@@ -32,7 +37,7 @@ in
       };
       rotation = {
         companionFiles = [ (host.hostPath + "/${host.hostname}.pub") ];
-        deployPath = "${persistPrefix}/etc/ssh/ssh_${host.hostname}_ed25519_key";
+        deployPath = hostKeyPath;
       };
     };
   };
@@ -40,7 +45,7 @@ in
   # Required to set sandbox paths
   nix.settings.trusted-users = attrNames host.users;
 
-  # Smart card (yubi key PIV)
+  # Smart card (YubiKey PIV)
   services.pcscd = {
     enable = true;
     plugins = [ pkgs.ccid ];

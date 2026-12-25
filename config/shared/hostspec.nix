@@ -59,7 +59,7 @@ let
         defaultIdentity = mkOption {
           type = path;
           apply = mkPathReproducible;
-          default = ./secrets/identities/yubikey-3314879-piv.pub;
+          default = config.baseline.secrets.defaultIdentity;
         };
 
         users = mkOption {

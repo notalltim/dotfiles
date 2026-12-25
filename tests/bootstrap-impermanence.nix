@@ -46,10 +46,14 @@ pkgs.testers.runNixOSTest {
         ../config/nixos/secureboot.nix
       ];
 
-      # Host SSH identity lives on /persist (neededForBoot = true) so agenix
-      # decrypts reliably on every boot after @root is wiped.
+      # Host PQ age identity lives on /persist (neededForBoot = true) so strict PQ
+      # agenix decrypts reliably on every boot after @root is wiped.
       age = {
-        identityPaths = [ "/persist/etc/ssh/ssh_target_ed25519_key" ];
+        identityPaths = [ "/persist/etc/agenix/target.agekey" ];
+        ageBin = "${pkgs.writeShellScript "age-pq-strict" ''
+          export AGE_PQC_REQUIRED=YES
+          exec ${pkgs.age}/bin/age "$@"
+        ''}";
         secrets.bootstrap-check.file = ./fixtures/test-secret.age;
       };
 
@@ -157,9 +161,9 @@ pkgs.testers.runNixOSTest {
 
         installer.succeed(f"printf '%s' '{BOOTSTRAP_PASS}' > /tmp/bootstrap.pass && chmod 600 /tmp/bootstrap.pass")
         installer.succeed(
-          "mkdir -p /tmp/stage/persist/etc/ssh && "
-          "rage -d -i ${testLib.fixturesDir}/test-master.agekey ${testLib.fixturesDir}/target.age > /tmp/stage/persist/etc/ssh/ssh_target_ed25519_key && "
-          "chmod 600 /tmp/stage/persist/etc/ssh/ssh_target_ed25519_key"
+          "mkdir -p /tmp/stage/persist/etc/agenix && chmod 700 /tmp/stage/persist/etc/agenix && "
+          "AGE_PQC_REQUIRED=YES rage -d -i ${testLib.fixturesDir}/test-master.agekey ${testLib.fixturesDir}/target.age > /tmp/stage/persist/etc/agenix/target.agekey && "
+          "chmod 600 /tmp/stage/persist/etc/agenix/target.agekey"
         )
 
         installer.succeed(
@@ -210,10 +214,17 @@ pkgs.testers.runNixOSTest {
         bootctl_status = target.succeed("bootctl status")
         assert "Secure Boot: enabled (user)" in bootctl_status, f"Secure Boot not enabled:\n{bootctl_status}"
 
-        # Verify LUKS2 performance flags (bypassWorkqueues + discards + 4096-byte sectors)
+        # Verify LUKS2 PQ cipher (AES-256-XTS = 512-bit key) & performance flags
         luks_status = target.succeed("cryptsetup status cryptroot")
         print(luks_status)
-        for expected in ["discards", "no_read_workqueue", "no_write_workqueue", "sector size:  4096"]:
+        for expected in [
+          "cipher:  aes-xts-plain64",
+          "keysize: 512 [bits]",
+          "discards",
+          "no_read_workqueue",
+          "no_write_workqueue",
+          "sector size:  4096",
+        ]:
           assert expected in luks_status, f"Missing expected LUKS2 setting {expected!r}:\n{luks_status}"
 
         # Verify Btrfs mount options & subvolumes

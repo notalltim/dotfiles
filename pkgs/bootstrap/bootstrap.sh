@@ -62,6 +62,7 @@ IMPERMANENCE_ENABLED=""
 PERSIST_PATH="/persist"
 EPHEMERAL_HOME=""
 HOST_IDENTITY_PATH=""
+USER_IDENTITY_PATHS_JSON="{}"
 REKEY_STORAGE_MODE=""
 REKEY_CACHE_DIR=""
 
@@ -285,6 +286,8 @@ cleanup() {
 rebuild_ssh_opts() {
   SSH_OPTS=()
   ANYWHERE_SSH_OPTS=()
+  local ssh_kex="mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com,curve25519-sha256,curve25519-sha256@libssh.org"
+  local ssh_ciphers="aes256-gcm@openssh.com,chacha20-poly1305@openssh.com,aes256-ctr"
   if [ -n "$SSH_IDENTITY" ]; then
     SSH_OPTS+=(-i "$SSH_IDENTITY")
     ANYWHERE_SSH_OPTS+=(-i "$SSH_IDENTITY")
@@ -293,10 +296,11 @@ rebuild_ssh_opts() {
     SSH_OPTS+=(-o "HostName=$SSH_HOSTNAME_OVERRIDE")
     ANYWHERE_SSH_OPTS+=(--ssh-option "HostName=$SSH_HOSTNAME_OVERRIDE")
   fi
-  # Bootstrap targets (especially kexec installers) generate ephemeral host keys;
-  # match nixos-anywhere by avoiding ~/.ssh/known_hosts conflicts across kexec.
-  SSH_OPTS+=(-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
-  ANYWHERE_SSH_OPTS+=(--ssh-option StrictHostKeyChecking=no --ssh-option UserKnownHostsFile=/dev/null)
+  # Prefer hybrid post-quantum KEX + 256-bit ciphers (with classical fallback for
+  # taking over legacy hosts before kexec). Bootstrap targets generate ephemeral
+  # host keys, so match nixos-anywhere by avoiding ~/.ssh/known_hosts conflicts.
+  SSH_OPTS+=(-o "KexAlgorithms=$ssh_kex" -o "Ciphers=$ssh_ciphers" -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null)
+  ANYWHERE_SSH_OPTS+=(--ssh-option "KexAlgorithms=$ssh_kex" --ssh-option "Ciphers=$ssh_ciphers" --ssh-option StrictHostKeyChecking=no --ssh-option UserKnownHostsFile=/dev/null)
 }
 
 set_remote_target_hostname() {
@@ -572,6 +576,7 @@ load_store_path_defaults() {
   PERSIST_PATH="/persist"
   EPHEMERAL_HOME="false"
   HOST_IDENTITY_PATH=""
+  USER_IDENTITY_PATHS_JSON="{}"
   REKEY_STORAGE_MODE=""
   REKEY_CACHE_DIR=""
   MASTER_IDENTITIES=()
@@ -619,6 +624,22 @@ introspect_flake() {
           if cfg.age.identityPaths != [ ]
           then builtins.head cfg.age.identityPaths
           else null;
+        userIdentityPaths = builtins.listToAttrs (
+          map (
+            u:
+            let
+              hmUser = cfg.home-manager.users.${u} or { };
+              ids = hmUser.age.identityPaths or [ ];
+            in
+            {
+              name = u;
+              value =
+                if ids != [ ]
+                then builtins.head ids
+                else "/home/${u}/.config/agenix/id_${cfg.baseline.host.hostname}.agekey";
+            }
+          ) (builtins.attrNames (cfg.baseline.host.users or { }))
+        );
         rekeyStorageMode = storageMode;
         rekeyCacheDir =
           if storageMode == "derivation"
@@ -653,6 +674,7 @@ introspect_flake() {
   PERSIST_PATH="$(jq -r '.persistPath // "/persist"' <<< "$meta_json")"
   EPHEMERAL_HOME="$(jq -r '.ephemeralHome' <<< "$meta_json")"
   HOST_IDENTITY_PATH="$(jq -r '.hostIdentityPath // ""' <<< "$meta_json")"
+  USER_IDENTITY_PATHS_JSON="$(jq -c '.userIdentityPaths // {}' <<< "$meta_json")"
   REKEY_STORAGE_MODE="$(jq -r '.rekeyStorageMode // ""' <<< "$meta_json")"
   REKEY_CACHE_DIR="$(jq -r '.rekeyCacheDir // ""' <<< "$meta_json")"
   mapfile -t MASTER_IDENTITIES < <(jq -r '.masterIdentities[]' <<< "$meta_json")
@@ -711,7 +733,7 @@ stage_agenix_keys() {
   local generated=0
   if [ ! -f "$host_key_age" ]; then
     echo "[..] Generating agenix bootstrap keys for $HOST (touch YubiKey if prompted)..."
-    (cd "$FLAKE_DIR" && agenix generate --tags "bootstrap-$HOSTNAME")
+    (cd "$FLAKE_DIR" && AGE_PQC_REQUIRED=YES agenix generate --tags "bootstrap-$HOSTNAME")
     git_stage "$HOST_DIR"
     generated=1
   fi
@@ -721,7 +743,7 @@ stage_agenix_keys() {
   # nixosConfigurations.<host>. `agenix rekey` is incremental and skips already-built secrets.
   if [ "$generated" -eq 1 ] || { [ "$REKEY_STORAGE_MODE" = "derivation" ] && [ -z "$TARGET_TOPLEVEL" ]; }; then
     echo "[..] Ensuring agenix-rekey secrets are populated in ${REKEY_CACHE_DIR:-cacheDir} (touch YubiKey if prompted)..."
-    (cd "$FLAKE_DIR" && agenix rekey)
+    (cd "$FLAKE_DIR" && AGE_PQC_REQUIRED=YES agenix rekey)
     git_stage "$HOST_DIR"
   fi
 
@@ -739,9 +761,14 @@ stage_agenix_keys() {
 
   if [ -f "$host_key_age" ] && [ "${#rage_id_args[@]}" -gt 0 ]; then
     local dest_priv="$EXTRA_FILES/${HOST_IDENTITY_PATH#/}"
-    mkdir -p "$(dirname "$dest_priv")"
+    local dest_dir
+    dest_dir="$(dirname "$dest_priv")"
+    mkdir -p "$dest_dir"
+    if [ "$(basename "$dest_dir")" = "agenix" ]; then
+      chmod 700 "$dest_dir"
+    fi
     echo "[..] Decrypting host identity $host_key_age -> $HOST_IDENTITY_PATH (touch YubiKey if prompted)..."
-    (umask 077 && rage -d "${rage_id_args[@]}" "$host_key_age" > "$dest_priv")
+    (umask 077 && AGE_PQC_REQUIRED=YES rage -d "${rage_id_args[@]}" "$host_key_age" > "$dest_priv")
     if [ -f "$host_key_pub" ]; then
       install -m 644 "$host_key_pub" "$dest_priv.pub"
     fi
@@ -750,25 +777,29 @@ stage_agenix_keys() {
     echo "[!!] Skipping host key staging ($host_key_age or age identity not found)."
   fi
 
-  local u user_key_age user_key_pub user_ssh_rel user_ssh_dir
+  local u user_key_age user_key_pub user_id_path user_id_dir user_dest user_dest_dir
   for u in "${USERS_LIST[@]}"; do
     user_key_age="$HOST_DIR/$u.age"
     user_key_pub="$HOST_DIR/$u.pub"
     if [ -f "$user_key_age" ] && [ "${#rage_id_args[@]}" -gt 0 ]; then
-      if [ "$IMPERMANENCE_ENABLED" = "true" ] && [ "$EPHEMERAL_HOME" = "true" ]; then
-        user_ssh_rel="${PERSIST_PATH}/home/$u/.ssh"
-      else
-        user_ssh_rel="/home/$u/.ssh"
+      user_id_path="$(jq -r --arg u "$u" '.[$u] // ""' <<< "$USER_IDENTITY_PATHS_JSON")"
+      if [ -z "$user_id_path" ]; then
+        user_id_path="/home/$u/.config/agenix/id_$HOSTNAME.agekey"
       fi
-      user_ssh_dir="$EXTRA_FILES/${user_ssh_rel#/}"
-      mkdir -p "$user_ssh_dir"
-      chmod 700 "$user_ssh_dir"
-      echo "[..] Decrypting user identity $user_key_age -> $user_ssh_rel/id_$HOSTNAME..."
-      (umask 077 && rage -d "${rage_id_args[@]}" "$user_key_age" > "$user_ssh_dir/id_$HOSTNAME")
+      if [ "$IMPERMANENCE_ENABLED" = "true" ] && [ "$EPHEMERAL_HOME" = "true" ] && [[ "$user_id_path" == /home/* ]]; then
+        user_id_path="${PERSIST_PATH}${user_id_path}"
+      fi
+      user_id_dir="$(dirname "$user_id_path")"
+      user_dest="$EXTRA_FILES/${user_id_path#/}"
+      user_dest_dir="$(dirname "$user_dest")"
+      mkdir -p "$user_dest_dir"
+      chmod 700 "$user_dest_dir"
+      echo "[..] Decrypting user identity $user_key_age -> $user_id_path..."
+      (umask 077 && AGE_PQC_REQUIRED=YES rage -d "${rage_id_args[@]}" "$user_key_age" > "$user_dest")
       if [ -f "$user_key_pub" ]; then
-        install -m 644 "$user_key_pub" "$user_ssh_dir/id_$HOSTNAME.pub"
+        install -m 644 "$user_key_pub" "$user_dest.pub"
       fi
-      STAGED_USERS+=("$u:$user_ssh_rel")
+      STAGED_USERS+=("$u:$user_id_dir")
       echo "[ok] Staged user identity key for $u."
     fi
   done
@@ -922,13 +953,19 @@ run_remote_install() {
   # After nixos-anywhere (kexec or installer ISO), root@ is authorized on the installer.
   local remote_root="root@${TARGET#*@}"
 
-  local entry u ssh_rel
+  local entry u user_dir user_parent
   for entry in "${STAGED_USERS[@]}"; do
     u="${entry%%:*}"
-    ssh_rel="${entry#*:}"
+    user_dir="${entry#*:}"
+    user_parent="$(dirname "$user_dir")"
     # shellcheck disable=SC2029
     ssh "${SSH_OPTS[@]}" "$remote_root" \
-      "nixos-enter --root /mnt -- chown -R $(printf '%q' "$u"): $(printf '%q' "$ssh_rel") 2>/dev/null || true"
+      "nixos-enter --root /mnt -- sh -c '
+        chown -R \"\$1:\" \"\$2\" 2>/dev/null || true
+        if [ \"\$(basename \"\$3\")\" = \".config\" ]; then
+          chown \"\$1:\" \"\$3\" 2>/dev/null || true
+        fi
+      ' _ $(printf '%q' "$u") $(printf '%q' "$user_dir") $(printf '%q' "$user_parent")"
   done
 
   if [ -n "$USER_PASSWORDS_DIR" ] && [ -d "$USER_PASSWORDS_DIR" ]; then
@@ -1038,11 +1075,15 @@ run_local_install() {
     nixos-install --flake "$FLAKE_DIR#$HOST" --no-root-passwd "${install_extra_args[@]}"
   fi
 
-  local entry u ssh_rel
+  local entry u user_dir user_parent
   for entry in "${STAGED_USERS[@]}"; do
     u="${entry%%:*}"
-    ssh_rel="${entry#*:}"
-    nixos-enter --root /mnt -- chown -R "$u:" "$ssh_rel" 2>/dev/null || true
+    user_dir="${entry#*:}"
+    user_parent="$(dirname "$user_dir")"
+    nixos-enter --root /mnt -- chown -R "$u:" "$user_dir" 2>/dev/null || true
+    if [ "$(basename "$user_parent")" = ".config" ]; then
+      nixos-enter --root /mnt -- chown "$u:" "$user_parent" 2>/dev/null || true
+    fi
   done
 
   if [ -n "$USER_PASSWORDS_DIR" ] && [ -d "$USER_PASSWORDS_DIR" ]; then

@@ -2,6 +2,7 @@
   lib,
   stdenv,
   writeShellApplication,
+  age,
   age-plugin-fido2-hmac,
   age-plugin-yubikey,
   agenix-rekey,
@@ -18,6 +19,7 @@
 writeShellApplication {
   name = "rotate-secrets";
   runtimeInputs = [
+    age
     age-plugin-fido2-hmac
     age-plugin-yubikey
     agenix-rekey

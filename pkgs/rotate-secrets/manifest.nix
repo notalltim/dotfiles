@@ -17,6 +17,7 @@ let
     optional
     removePrefix
     sort
+    trim
     unique
     ;
 
@@ -27,6 +28,13 @@ let
       s = builtins.unsafeDiscardStringContext (toString p);
     in
     if hasPrefix (flakeRoot + "/") s then removePrefix (flakeRoot + "/") s else s;
+
+  isPqKey =
+    k:
+    let
+      s = trim (toString k);
+    in
+    hasPrefix "age1pq1" s || hasPrefix "age1tagpq1" s;
 
   depFiles =
     deps:
@@ -134,14 +142,64 @@ let
     else
       { };
 
-  masterIdentities = firstCfg.age.rekey.masterIdentities or [ ];
-  masterIdentity =
-    if masterIdentities != [ ] then
-      builtins.unsafeDiscardStringContext (toString (head masterIdentities).identity)
-    else
-      null;
+  masterIdentitiesRaw = firstCfg.age.rekey.masterIdentities or [ ];
+  masterIdentities = map (m: {
+    identity = builtins.unsafeDiscardStringContext (toString m.identity);
+    pubkey = if (m.pubkey or null) != null then trim (toString m.pubkey) else null;
+    isPq = (m.pubkey or null) != null && isPqKey m.pubkey;
+  }) masterIdentitiesRaw;
+
+  masterIdentity = if masterIdentities != [ ] then (head masterIdentities).identity else null;
+
+  extraEncryptionPubkeys = map (
+    p:
+    let
+      s = builtins.unsafeDiscardStringContext (toString p);
+      val = if hasPrefix "/" s && builtins.pathExists p then trim (builtins.readFile p) else trim s;
+      rel = toRelPath s;
+      label = if builtins.stringLength rel > 72 then builtins.substring 0 32 rel + "..." else rel;
+    in
+    {
+      raw = label;
+      isPq = isPqKey val;
+    }
+  ) (firstCfg.age.rekey.extraEncryptionPubkeys or [ ]);
+
+  hostPubkeys = sort (a: b: a.node < b.node) (
+    concatLists (
+      mapAttrsToList (
+        hostName: h:
+        let
+          hp = trim (toString (h.config.age.rekey.hostPubkey or ""));
+        in
+        [
+          {
+            node = "nixos:${hostName}";
+            isPq = isPqKey hp;
+            prefix = builtins.substring 0 16 hp;
+          }
+        ]
+        ++ mapAttrsToList (
+          userName: u:
+          let
+            up = trim (toString (u.age.rekey.hostPubkey or ""));
+          in
+          {
+            node = "hm:${userName}@${hostName}";
+            isPq = isPqKey up;
+            prefix = builtins.substring 0 16 up;
+          }
+        ) (h.config.home-manager.users or { })
+      ) nixosCfgs
+    )
+  );
 in
 {
-  inherit masterIdentity;
+  inherit
+    extraEncryptionPubkeys
+    hostPubkeys
+    masterIdentities
+    masterIdentity
+    ;
   secrets = sortedSecrets;
 }

@@ -11,10 +11,12 @@ let
     mkdir -p $out/config/nixos $out/config/shared $out/tests
     cp ${../config/nixos/disk.nix} $out/config/nixos/disk.nix
     cp ${../config/nixos/secureboot.nix} $out/config/nixos/secureboot.nix
+    cp ${../config/nixos/ssh.nix} $out/config/nixos/ssh.nix
     cp -r ${../config/nixos/facter} $out/config/nixos/facter
     cp ${../config/shared/hostspec.nix} $out/config/shared/hostspec.nix
     cp ${../config/shared/userspec.nix} $out/config/shared/userspec.nix
     cp ${../config/shared/lib.nix} $out/config/shared/lib.nix
+    cp -r ${../config/shared/secrets} $out/config/shared/secrets
     cp -r ${./fixtures} $out/tests/fixtures
   '';
 in
@@ -242,10 +244,12 @@ pkgs.testers.runNixOSTest {
               (import "''${agenix}/modules/age.nix")
               (import "''${agenix-rekey}/modules/agenix-rekey.nix" nixpkgs)
               (import "''${repoConfig}/config/shared/lib.nix")
+              (import "''${repoConfig}/config/shared/secrets")
               (import "''${repoConfig}/config/shared/hostspec.nix")
               (import "''${repoConfig}/config/shared/userspec.nix")
               (import "''${repoConfig}/config/nixos/disk.nix")
               (import "''${repoConfig}/config/nixos/secureboot.nix")
+              (import "''${repoConfig}/config/nixos/ssh.nix")
               (import "''${repoConfig}/config/nixos/facter")
               { _module.args.repoConfig = repoConfig; }
               ./hosts/testbox/config.nix
@@ -280,7 +284,7 @@ pkgs.testers.runNixOSTest {
           secureboot.enable = true;
         }};
         age = {{
-          identityPaths = [ "/etc/ssh/ssh_testbox_ed25519_key" ];
+          identityPaths = [ "/etc/agenix/testbox.agekey" ];
           rekey.masterIdentities = [
             {{
               identity = baselineLib.mkPathReproducible (repoConfig + "/tests/fixtures/test-master.agekey");
@@ -288,6 +292,7 @@ pkgs.testers.runNixOSTest {
             }}
           ];
         }};
+        services.openssh.enable = true;
         system.stateVersion = "25.05";
       }}
       EOF"""
@@ -447,22 +452,40 @@ pkgs.testers.runNixOSTest {
         # Verify facter.json is valid JSON and git-staged
         runner.succeed("jq -e '.system == \"x86_64-linux\"' /tmp/real-flake/hosts/testbox/facter.json >/dev/null")
 
-        # Verify decrypted host & user SSH keys match committed pubkeys, mode 600, and ownership
-        expected_target_pub = runner.succeed("awk '{print $1, $2}' ${./fixtures/target.pub}").strip()
-        actual_target_pub = runner.succeed("ssh-keygen -y -f /mnt/etc/ssh/ssh_testbox_ed25519_key | awk '{print $1, $2}'").strip()
+        # Verify decrypted PQ host & user age identities match committed age1pq1 pubkeys, mode 600, and ownership
+        expected_target_pub = runner.succeed("cat ${./fixtures/target.pub}").strip()
+        assert expected_target_pub.startswith("age1pq1"), f"Expected PQ host pubkey, got: {expected_target_pub[:24]}"
+        actual_target_pub = runner.succeed("rage-keygen -y /mnt/etc/agenix/testbox.agekey").strip()
         assert actual_target_pub == expected_target_pub, f"Host key pubkey mismatch: {actual_target_pub} != {expected_target_pub}"
-        runner.succeed("cmp -s ${./fixtures/target.pub} /mnt/etc/ssh/ssh_testbox_ed25519_key.pub")
-        assert runner.succeed("stat -c '%a' /mnt/etc/ssh/ssh_testbox_ed25519_key").strip() == "600"
+        runner.succeed("cmp -s ${./fixtures/target.pub} /mnt/etc/agenix/testbox.agekey.pub")
+        assert runner.succeed("stat -c '%a' /mnt/etc/agenix/testbox.agekey").strip() == "600"
+        assert runner.succeed("stat -c '%a' /mnt/etc/agenix").strip() == "700"
 
-        expected_alice_pub = runner.succeed("awk '{print $1, $2}' ${./fixtures/alice.pub}").strip()
-        actual_alice_pub = runner.succeed("ssh-keygen -y -f /mnt/home/alice/.ssh/id_testbox | awk '{print $1, $2}'").strip()
+        expected_alice_pub = runner.succeed("cat ${./fixtures/alice.pub}").strip()
+        assert expected_alice_pub.startswith("age1pq1"), f"Expected PQ user pubkey, got: {expected_alice_pub[:24]}"
+        actual_alice_pub = runner.succeed("rage-keygen -y /mnt/home/alice/.config/agenix/id_testbox.agekey").strip()
         assert actual_alice_pub == expected_alice_pub, f"Alice key pubkey mismatch: {actual_alice_pub} != {expected_alice_pub}"
-        runner.succeed("cmp -s ${./fixtures/alice.pub} /mnt/home/alice/.ssh/id_testbox.pub")
-        assert runner.succeed("stat -c '%a' /mnt/home/alice/.ssh/id_testbox").strip() == "600"
+        runner.succeed("cmp -s ${./fixtures/alice.pub} /mnt/home/alice/.config/agenix/id_testbox.agekey.pub")
+        assert runner.succeed("stat -c '%a' /mnt/home/alice/.config/agenix/id_testbox.agekey").strip() == "600"
         assert (
-          runner.succeed("nixos-enter --root /mnt -- stat -c '%U:%G' /home/alice/.ssh/id_testbox").strip()
+          runner.succeed("nixos-enter --root /mnt -- stat -c '%U:%G' /home/alice/.config/agenix/id_testbox.agekey").strip()
           == "alice:users"
         )
+        assert (
+          runner.succeed("nixos-enter --root /mnt -- stat -c '%U:%G' /home/alice/.config").strip()
+          == "alice:users"
+        )
+
+        # Verify PQ OpenSSH server hardening (config/nixos/ssh.nix) evaluated on testbox
+        ssh_cfg = json.loads(
+          runner.succeed(
+            "nix eval --json /tmp/real-flake#nixosConfigurations.testbox.config.services.openssh "
+            "--apply 's: { kex = s.settings.KexAlgorithms; ciphers = s.settings.Ciphers; hostKeys = map (k: k.type) s.hostKeys; }'"
+          )
+        )
+        assert "mlkem768x25519-sha256" in ssh_cfg["kex"] and "curve25519-sha256" not in ssh_cfg["kex"], f"Unexpected SSH KEX: {ssh_cfg}"
+        assert ssh_cfg["ciphers"] == ["aes256-gcm@openssh.com", "chacha20-poly1305@openssh.com"], f"Unexpected SSH ciphers: {ssh_cfg}"
+        assert ssh_cfg["hostKeys"] == ["ed25519"], f"Expected ed25519-only host keys, got: {ssh_cfg}"
 
         # Verify --skip-recovery-key left ZERO systemd-recovery tokens on the LUKS volume
         luks_meta = json.loads(

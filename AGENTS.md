@@ -83,12 +83,14 @@ Personal NixOS and Home Manager dotfiles managed as a **Nix Flake** using **`fla
 - **Declarative user auth (`users/tgallion/user.nix`, `config/nixos/home-manager.nix`):**
   - Users can declare `passwordFile` (`users/<user>/secrets/password.age` containing a `mkpasswd -m yescrypt` hash), automatically wired to `age.secrets."user-password-<user>"` and `users.users.<user>.hashedPasswordFile`, alongside `openssh.authorizedKeys.keyFiles`.
 
-### Secrets (`agenix` / `agenix-rekey`)
+### Secrets (`agenix` / `agenix-rekey`) & Post-Quantum Hardening
 
-- Never commit unencrypted real secrets, private keys, or API tokens (the only committed plaintext age key is the test-only key under `tests/fixtures/` used by offline VM tests).
+- Never commit unencrypted real secrets, private keys, or API tokens (the only committed plaintext age key is the test-only PQ key under `tests/fixtures/` used by offline VM tests).
 - Store encrypted `.age` files under `users/<user>/secrets/` or `hosts/<host>/` (and public `.pub` keys alongside them).
-- Master YubiKey identities are defined in `config/shared/secrets/default.nix`, and reusable secret generators (`hostkey`, `password`, `ssh-key`, `github-token`, `gitlab-token`, `cachix-token`, `codeium-apikey`) live in `config/shared/secrets/generators.nix`.
-- Rotate secrets via `nix run .#rotate-secrets -- status|auto|tokens|github|gitlab|cachix|codeium|password|ssh|hostkey` (wraps `agenix generate` + automatic derived-secret cascade + `agenix rekey` with backup/rollback safety).
+- Master YubiKey identities are defined in `config/shared/secrets/default.nix` (referencing hybrid ML-KEM-768 PIV `tagpq` / FIDO2-HMAC `-pq` hardware identities under `config/shared/secrets/identities/`), and reusable secret generators (`hostkey` generating native `age1pq1...` keys via `rage-keygen --pq`, `password`, `ssh-key`, `github-token`, `gitlab-token`, `cachix-token`, `codeium-apikey`) live in `config/shared/secrets/generators.nix`.
+- Per-host/per-user PQ agenix identities live at `/etc/agenix/<host>.agekey` (or `/persist/etc/agenix/<host>.agekey` under impermanence) and `~/.config/agenix/id_<host>.agekey`, strictly enforcing `AGE_PQC_REQUIRED=YES`.
+- OpenSSH servers (`config/nixos/ssh.nix` and `installer/module.nix`) enforce PQ-only KEX (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`), 256-bit AEAD ciphers, and Ed25519-only host keys; the SSH client (`config/home/ssh.nix`) prefers PQ KEX with `WarnWeakCrypto = "yes"`. LUKS2 (`config/nixos/disk.nix`) explicitly pins AES-256-XTS (`--cipher=aes-xts-plain64 --key-size=512 --hash=sha512`).
+- Audit and rotate secrets via `nix run .#rotate-secrets -- status|pq-audit|auto|tokens|github|gitlab|cachix|codeium|password|ssh|hostkey` (`hostkey` supports `--local`, `--target root@<addr>`, and `--no-deploy`).
 
 ### Formatting & Static Analysis
 

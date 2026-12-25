@@ -8,7 +8,6 @@
 let
   inherit (lib)
     genAttrs
-    mkDefault
     mkIf
     optional
     optionals
@@ -53,26 +52,16 @@ in
       ++ optional config.services.colord.enable "/var/lib/colord";
     };
 
-    # Keep OpenSSH server host keys directly on /persist so SSH identity survives
-    # root wipes without racing /etc/ssh bind-mounts.
-    services.openssh.hostKeys = mkIf cfg.enable (mkDefault [
-      {
-        path = "${cfg.persistPath}/etc/ssh/ssh_host_ed25519_key";
-        type = "ed25519";
-      }
-      {
-        path = "${cfg.persistPath}/etc/ssh/ssh_host_rsa_key";
-        bits = 4096;
-        type = "rsa";
-      }
-    ]);
-
-    # When ephemeralHome is enabled, seed essential user state so SSH/GPG/dotfiles
+    # When ephemeralHome is enabled, seed essential user state so SSH/agenix/GPG/dotfiles
     # survive out of the box; hosts/users can append additional paths under
     # environment.persistence."/persist".users.<name> or home.persistence.
     environment.persistence = mkIf (cfg.enable && cfg.ephemeralHome) {
       ${cfg.persistPath}.users = genAttrs hostUsers (_: {
         directories = [
+          {
+            directory = ".config/agenix";
+            mode = "0700";
+          }
           {
             directory = ".ssh";
             mode = "0700";

@@ -76,9 +76,9 @@ pkgs.testers.runNixOSTest {
 
         installer.succeed(f"printf '%s' '{BACKUP_PASSWORD}' > /tmp/backup.pass && chmod 600 /tmp/backup.pass")
         installer.succeed(
-          "mkdir -p /tmp/stage/etc/ssh && "
-          "rage -d -i ${testLib.fixturesDir}/test-master.agekey ${testLib.fixturesDir}/target.age > /tmp/stage/etc/ssh/ssh_target_ed25519_key && "
-          "chmod 600 /tmp/stage/etc/ssh/ssh_target_ed25519_key"
+          "mkdir -p /tmp/stage/etc/agenix && chmod 700 /tmp/stage/etc/agenix && "
+          "AGE_PQC_REQUIRED=YES rage -d -i ${testLib.fixturesDir}/test-master.agekey ${testLib.fixturesDir}/target.age > /tmp/stage/etc/agenix/target.agekey && "
+          "chmod 600 /tmp/stage/etc/agenix/target.agekey"
         )
 
         installer.succeed(

@@ -2,12 +2,12 @@
 
 This repository provides a declarative, flake-driven bootstrap pipeline for provisioning new NixOS hosts or reprovisioning existing ones with:
 
-- **`disko` + LUKS2 (`argon2id`, 4K sectors, `bypassWorkqueues`, `allowDiscards`) + Btrfs** (`compress=zstd:1`, `noatime`, `discard=async`, `space_cache=v2`, monthly `autoScrub`) with a single FAT32 `/boot` ESP (`config/nixos/disk.nix`)
+- **`disko` + LUKS2 (`aes-xts-plain64` 512-bit / AES-256-XTS, `sha512`, `argon2id`, 4K sectors, `bypassWorkqueues`, `allowDiscards`) + Btrfs** (`compress=zstd:1`, `noatime`, `discard=async`, `space_cache=v2`, monthly `autoScrub`) with a single FAT32 `/boot` ESP (`config/nixos/disk.nix`)
 - **Opt-in Impermanence (`nix-community/impermanence` + Btrfs root rollback)** (`config/nixos/impermanence/`): rolls `@root` back to a pristine `@root-blank` snapshot on every boot while retaining 14 days of `@old_roots/` snapshots, keeping `/persist`, `/var/log`, `/nix`, and `/home` persistent (with `ephemeralHome = true` ready when you want ephemeral `/home` too)
 - **Lanzaboote** auto-generated & auto-enrolled UEFI Secure Boot (`autoGenerateKeys` + `autoEnrollKeys`) + **Measured Boot** (`systemd-pcrlock`, PCRs `0, 4, 7`) (`config/nixos/secureboot.nix`)
 - **TPM2 + PIN** daily disk unlock bound to the measured boot policy, plus a **standalone offline backup recovery key / password** (no YubiKey required to unlock LUKS if hardware fails)
 - **`hardware.facter` (`nixos-facter`)** declarative hardware reporting
-- **`agenix-rekey`** first-boot SSH host identity staging
+- **Post-quantum `agenix-rekey` + OpenSSH**: first-boot native hybrid PQ (`age1pq1...` / `mlkem768x25519`) host/user identity staging into `/etc/agenix/<host>.agekey` (or `/persist/etc/agenix/...`), strict PQ-only SSH KEX (`mlkem768x25519-sha256`, `sntrup761x25519-sha512`) & 256-bit ciphers
 
 ---
 

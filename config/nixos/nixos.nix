@@ -67,6 +67,9 @@ in
   environment.systemPackages = with pkgs; [ git ];
   security.polkit.enable = true;
   services.fwupd.enable = true;
+  programs.firefox.policies.PostQuantumKeyAgreementEnabled = lib.mkIf config.programs.firefox.enable (
+    mkDefault true
+  );
   _module.args.GPUOffloadApp = GPUOffloadApp;
   # Set the default shell to use on the system.
   # this should be overriden all hosts

@@ -41,7 +41,11 @@ let
     ];
 
     age = {
-      identityPaths = [ "/etc/ssh/ssh_target_ed25519_key" ];
+      identityPaths = [ "/etc/agenix/target.agekey" ];
+      ageBin = "${pkgs.writeShellScript "age-pq-strict" ''
+        export AGE_PQC_REQUIRED=YES
+        exec ${pkgs.age}/bin/age "$@"
+      ''}";
       secrets.bootstrap-check.file = ./fixtures/test-secret.age;
     };
 
@@ -121,6 +125,15 @@ let
           settings = {
             PermitRootLogin = "prohibit-password";
             PasswordAuthentication = false;
+            KexAlgorithms = [
+              "mlkem768x25519-sha256"
+              "sntrup761x25519-sha512"
+              "sntrup761x25519-sha512@openssh.com"
+            ];
+            Ciphers = [
+              "aes256-gcm@openssh.com"
+              "chacha20-poly1305@openssh.com"
+            ];
           };
         };
 
@@ -227,8 +240,8 @@ let
         sbctl_verify = target.succeed("sbctl verify")
         print(sbctl_verify)
 
-        # Verify staged host SSH key arrived with 600 perms and agenix decrypted the real host secret!
-        staged_mode = target.succeed("stat -c '%a' /etc/ssh/ssh_target_ed25519_key").strip()
+        # Verify staged PQ host age identity arrived with 600 perms and strict PQ agenix decrypted the real host secret!
+        staged_mode = target.succeed("stat -c '%a' /etc/agenix/target.agekey").strip()
         assert staged_mode == "600", f"Expected 600 permissions on staged host key, got: {staged_mode}"
         decrypted_secret = target.succeed("cat /run/agenix/bootstrap-check").strip()
         assert decrypted_secret == "bootstrap-agenix-works", f"Unexpected agenix secret: {decrypted_secret!r}"
