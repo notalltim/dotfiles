@@ -53,7 +53,11 @@ in
     # Bootloader.
     boot.loader.systemd-boot.enable = true;
     boot.loader.systemd-boot.consoleMode = "max";
+    boot.loader.systemd-boot.memtest86.enable = true;
     boot.loader.efi.canTouchEfiVariables = true;
+
+    # Log CPU/memory/PCIe hardware errors (MCE/RAS) to the journal.
+    hardware.rasdaemon.enable = true;
 
     # Configure keymap in X11
     services.xserver.xkb = {
